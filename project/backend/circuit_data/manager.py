@@ -5,13 +5,15 @@ import json
 import math
 import logging
 
+import app_paths
+
 logger = logging.getLogger(__name__)
 
 
 class CircuitDataManager:
     def __init__(self, data_dir=None):
         if data_dir is None:
-            self.data_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "docs"))
+            self.data_dir = app_paths.DOCS_DIR
         else:
             self.data_dir = data_dir
 
@@ -46,7 +48,7 @@ class CircuitDataManager:
         self._full_cache = {}
         self._corners_cache = {}
 
-        self.circuit_data_dir = os.path.dirname(__file__)
+        self.circuit_data_dir = app_paths.CIRCUIT_DATA_DIR
         # A track has corner data when circuit_data holds "<racing line file>_corners.json"
         # (e.g. tracks/Las Vegas_2020_racingline.txt -> las_vegas_2020_racingline_corners.json).
         self.corner_file_map = {}

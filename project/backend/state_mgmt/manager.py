@@ -1,6 +1,7 @@
 from circuit_data.manager import CircuitDataManager
 from state_mgmt.sessions import frame_session_uid, packet_session_uid, session_name, session_group, latest_recorded_circuit
 from state_mgmt import engineer_brain, setup_analysis, lap_debrief
+import app_paths
 import math
 import logging
 import os
@@ -199,7 +200,7 @@ class StateManager:
         if auto_preload:
             try:
                 # Whatever was recorded last and is still on disk (a deleted circuit folder is skipped).
-                data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+                data_dir = app_paths.DATA_DIR
                 self.preload_circuit_laps(latest_recorded_circuit(data_dir))
             except Exception as e:
                 logger.warning(f"Initial preload skipped: {e}")
@@ -602,7 +603,7 @@ class StateManager:
         if not circuit_folder_or_name:
             return
 
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = app_paths.BACKEND_DIR
         data_dir = os.path.join(base_dir, "data")
 
         folder = circuit_folder_or_name if circuit_folder_or_name.startswith("circuit_") else f"circuit_{circuit_folder_or_name}"
@@ -1815,7 +1816,7 @@ class StateManager:
         Dynamically loads the voice manifest from backend/data/voice/manifest.json.
         Allows adding/updating clips without rebuilding or modifying code.
         """
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = app_paths.BACKEND_DIR
         manifest_path = os.path.join(base_dir, "data", "voice", "manifest.json")
         if os.path.exists(manifest_path):
             try:
@@ -1846,7 +1847,7 @@ class StateManager:
         """
         Safely resolves a number segment mp3 file on disk, avoiding 404s.
         """
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = app_paths.BACKEND_DIR
         num_dir = os.path.join(base_dir, "data", "voice", "segments", "numbers")
         candidate = f"{num_key}.mp3"
         if os.path.exists(os.path.join(num_dir, candidate)):
@@ -1862,7 +1863,7 @@ class StateManager:
     def _phrase_url(self, key):
         """Full pre-baked sentence for a templated value (e.g. gap_ahead_1_4), or None if not baked.
         Preferred over prefix+number+suffix stitching because it keeps natural intonation."""
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = app_paths.BACKEND_DIR
         if os.path.exists(os.path.join(base_dir, "data", "voice", "phrases", f"{key}.mp3")):
             return f"/voice/phrases/{key}.mp3"
         return None
@@ -1957,7 +1958,7 @@ class StateManager:
     def _brain_event(self, keys, text, text_ko, kind, title, badge, details=None, now=None, question=None):
         """Radio event from engineer_brain line keys (only files that exist are played)."""
         now = now or time.time()
-        base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+        base = app_paths.DATA_DIR
         urls = [engineer_brain.line_url(k) for k in (keys or [])]
         urls = [u for u in urls if os.path.exists(os.path.join(base, u.lstrip("/").replace("/", os.sep)))]
         return {
@@ -2096,8 +2097,7 @@ class StateManager:
             return self.circuit_corners
         return self._learned_corners()
 
-    OVERLAY_TURN_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                                    "overlay", "curvas")
+    OVERLAY_TURN_DIR = os.path.join(app_paths.OVERLAY_DIR, "curvas")
 
     def _learned_corners(self):
         """Tracks without official corner data: the overlay's learned turn map when it has one (the same numbers

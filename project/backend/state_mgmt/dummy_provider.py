@@ -14,8 +14,8 @@ import os
 
 def generate_telemetry_from_debug():
     try:
-        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        debug_path = os.path.join(base_dir, "docs", "debug_payload.json")
+        import app_paths
+        debug_path = os.path.join(app_paths.DOCS_DIR, "debug_payload.json")
         with open(debug_path, "r", encoding="utf-8") as f:
             debug_payload = json.load(f)
             

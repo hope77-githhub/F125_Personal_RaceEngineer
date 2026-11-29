@@ -25,6 +25,8 @@ python project/run_app.py
 
 Your browser opens at `http://localhost:8080`. Add `--no-browser` (or set `F1_NO_BROWSER=1`) to stop it opening.
 
+**Standalone .exe (cx_Freeze):** run `project/build.bat` (or `python project/setup.py build_exe` with `pip install cx_Freeze`). It builds `project/build/F1RaceEngineer/F1RaceEngineer.exe`, a folder you can run without Python; double-click the exe and close its console window to quit. The TV overlay inside it still needs Node.js on PATH. Rebuilding keeps the recordings and overlay settings the exe saved in that folder.
+
 **Game settings (Settings → Telemetry):** UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate 60 Hz.
 
 **App setup screen:**

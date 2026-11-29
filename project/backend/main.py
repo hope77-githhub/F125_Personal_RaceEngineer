@@ -18,6 +18,7 @@ from state_mgmt.recordings import Recordings
 from pydantic import BaseModel
 from overlay_manager import OverlayManager
 from telemetry.encoder import encode_packet
+import app_paths
 
 app = FastAPI()
 app.add_middleware(
@@ -41,7 +42,7 @@ async def _always_revalidate_html(request, call_next):
         response.headers["Cache-Control"] = "no-cache"
     return response
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = app_paths.PROJECT_DIR   # project/ from source, the .exe's folder in the cx_Freeze build
 DEBUG_FILE_PATH = os.path.join(BASE_DIR, "docs", "debug_payload.json")
 VOICE_DIR = os.path.join(BASE_DIR, "backend", "data", "voice")
 if os.path.exists(VOICE_DIR):
@@ -707,7 +708,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
 
 
-FRONTEND_DIST = os.path.join(BASE_DIR, "frontend", "dist")
+FRONTEND_DIST = app_paths.FRONTEND_DIST
 if os.path.exists(FRONTEND_DIST):
     app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
     logger.info(f"Mounted static frontend distribution from {FRONTEND_DIST}")

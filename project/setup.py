@@ -1,72 +1,211 @@
 """
-cx_Freeze setup script for F1 AI Race Engineer
-Packages the backend, static frontend dist, and voice telemetry clips into a standalone Windows .exe.
+cx_Freeze build of F1 AI Race Engineer -> build/F1RaceEngineer/F1RaceEngineer.exe
+
+    build.bat                      (double-click; uses the venv next to this repo)
+    python setup.py build_exe      (same thing, with any Python that has cx_Freeze + requirements.txt)
+
+The result is a standalone folder: Python, the server, the web UI, the engineer voice clips, the corner maps
+and the TV overlay (Node server + Electron window). The TV overlay still needs Node.js on PATH, as it does
+when run from source. Run F1RaceEngineer.exe: the server starts and the web UI opens in the browser; close the
+console window to quit.
+
+The folder layout beside the .exe mirrors project/ (backend/data, backend/circuit_data, docs/tracks,
+frontend/dist, overlay), see backend/app_paths.py.
+
+cx_Freeze deletes the whole build folder on every build. What the app wrote there (recordings and lap caches,
+the "keep recordings" setting, TV overlay switch / layouts / learned turn maps) is set aside first and put back
+afterwards, so rebuilding never loses it.
 """
-import sys
+import fnmatch
 import os
+import re
+import shutil
+import subprocess
+import sys
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.join(BASE_DIR, "backend")
+for p in (BACKEND_DIR, BASE_DIR):   # the backend imports its packages as top-level (telemetry, state_mgmt, ...)
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
-if BASE_DIR not in sys.path:
-    sys.path.insert(0, BASE_DIR)
-if BACKEND_DIR not in sys.path:
-    sys.path.insert(0, BACKEND_DIR)
+from cx_Freeze import Executable, setup  # noqa: E402
 
-from cx_Freeze import setup, Executable
+APP_NAME = "F1RaceEngineer"
+EXE_NAME = f"{APP_NAME}.exe"
+TARGET_DIR = os.path.join(BASE_DIR, "build", APP_NAME)
+KEEP_DIR = os.path.join(BASE_DIR, "build", f"_{APP_NAME}_userdata")   # app data set aside during a build
 
-# Files and directories to bundle with the binary
-include_files = [
-    (os.path.join(BASE_DIR, "backend", "data"), os.path.join("backend", "data")),
-    (os.path.join(BASE_DIR, "frontend", "dist"), os.path.join("frontend", "dist")),
+# Recorder output (state_mgmt/recordings.py): never shipped from the source tree.
+RECORDING_FILE = re.compile(r"^(lap\d+\.jsonl|_parsed_laps_cache_v3_.+\.json|_recordings\.json)$")
+# What the running app writes into its own folder, carried over from the previous build
+# (relative to the build folder; the last part may be a glob).
+USER_DATA = [
+    "backend/data/_recordings.json",
+    "backend/data/circuit_*",
+    "docs/debug_payload.json",
+    "overlay/engineer-overlay.json",
+    "overlay/halo-layouts.json",
+    "overlay/hud-scales.json",
+    "overlay/hud-offsets.json",
+    "overlay/curvas",
 ]
+# Overlay files that are local artefacts, not part of the program.
+OVERLAY_SKIP = ["*.log", "dump", "backup-before-*", "*.zip", "halo-layouts-before-redesign.json"]
 
-debug_file = os.path.join(BASE_DIR, "docs", "debug_payload.json")
-if os.path.exists(debug_file):
-    include_files.append((debug_file, os.path.join("docs", "debug_payload.json")))
 
+def _src(*parts):
+    return os.path.join(BASE_DIR, *parts)
+
+
+def include_files():
+    """Data beside the .exe, in the same layout as project/ (see backend/app_paths.py)."""
+    files = []
+    data_dir = _src("backend", "data")   # voice clips, demo lap caches; not the recorder's output
+    for root, dirs, names in os.walk(data_dir):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for name in names:
+            if not RECORDING_FILE.match(name):
+                path = os.path.join(root, name)
+                files.append((path, os.path.join("backend", "data", os.path.relpath(path, data_dir))))
+    corner_dir = _src("backend", "circuit_data")
+    files += [(os.path.join(corner_dir, n), os.path.join("backend", "circuit_data", n))
+              for n in sorted(os.listdir(corner_dir)) if n.endswith(".json")]
+    files += [
+        (_src("docs", "tracks"), os.path.join("docs", "tracks")),   # racing lines (circuit_data/manager.py)
+        (_src("frontend", "dist"), os.path.join("frontend", "dist")),
+    ]
+    if os.path.exists(_src("docs", "debug_payload.json")):
+        files.append((_src("docs", "debug_payload.json"), os.path.join("docs", "debug_payload.json")))
+    return files
+
+
+# ---------------------------------------------------------------------------------------------- build steps
+def check_not_running():
+    """cx_Freeze cannot clean a folder whose .exe is running."""
+    if sys.platform != "win32":
+        return
+    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE_NAME}", "/NH"],
+                         capture_output=True, text=True, errors="replace").stdout
+    if EXE_NAME.lower() in out.lower():
+        sys.exit(f"{EXE_NAME} is running. Close it (its console window) and build again.")
+
+
+def build_web_ui():
+    """Rebuild frontend/dist from frontend/src so the build never ships a stale web UI."""
+    frontend = _src("frontend")
+    npm = shutil.which("npm.cmd") or shutil.which("npm")
+    if not npm or not os.path.isdir(os.path.join(frontend, "node_modules")):
+        print("! npm or frontend/node_modules missing: using the existing frontend/dist as is")
+        return
+    print("Building the web UI (npm run build)...")
+    subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
+
+
+def set_user_data_aside():
+    """Move what the previous build's app wrote out of the build folder, which cx_Freeze is about to wipe."""
+    if os.path.isdir(KEEP_DIR):
+        # left by a build that failed: the build folder no longer holds this data, so keep using it
+        print(f"Using the app data set aside by an earlier, unfinished build: {KEEP_DIR}")
+        return
+    if not os.path.isdir(TARGET_DIR):
+        return
+    moved = 0
+    for pattern in USER_DATA:
+        parent, glob = os.path.split(pattern)
+        src_parent = os.path.join(TARGET_DIR, parent)
+        if not os.path.isdir(src_parent):
+            continue
+        for name in fnmatch.filter(os.listdir(src_parent), glob):
+            os.makedirs(os.path.join(KEEP_DIR, parent), exist_ok=True)
+            shutil.move(os.path.join(src_parent, name), os.path.join(KEEP_DIR, parent, name))
+            moved += 1
+    if moved:
+        print(f"Set aside {moved} item(s) of app data from the previous build in {KEEP_DIR}")
+
+
+def clean_target():
+    """cx_Freeze wipes the build folder as well, but on failure only says it "cannot be cleaned". Do it first
+    and name what is in use (an Explorer window or a terminal open in the folder, an overlay still running)."""
+    if not os.path.isdir(TARGET_DIR):
+        return
+    failed = []
+    on_error = {"onexc" if sys.version_info >= (3, 12) else "onerror": lambda _fn, path, _exc: failed.append(path)}
+    shutil.rmtree(TARGET_DIR, **on_error)
+    if failed:
+        sys.exit(f"Cannot delete the old build: {failed[0]} is in use.\n"
+                 f"Close any window, terminal or program using {TARGET_DIR} and build again.")
+
+
+def put_user_data_back():
+    if not os.path.isdir(KEEP_DIR):
+        return
+    for root, _dirs, names in os.walk(KEEP_DIR):
+        for name in names:
+            src = os.path.join(root, name)
+            dst = os.path.join(TARGET_DIR, os.path.relpath(src, KEEP_DIR))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(src, dst)   # the previous build's copy wins over the fresh one from the source tree
+    shutil.rmtree(KEEP_DIR)
+    print("Restored the previous build's recordings and settings")
+
+
+def copy_overlay():
+    """The TV overlay as-is, Electron included (~380 MB). Copied here rather than through include_files so
+    cx_Freeze doesn't scan every Electron DLL for Python dependencies."""
+    src = _src("overlay")
+    dst = os.path.join(TARGET_DIR, "overlay")
+    print(f"Copying the TV overlay to {dst} ...")
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*OVERLAY_SKIP), dirs_exist_ok=True)
+    if not os.path.exists(os.path.join(src, "janela", "node_modules", "electron", "path.txt")):
+        print("! Electron is not installed in overlay/janela: the app downloads it when the overlay is "
+              "switched ON (needs npm)")
+
+
+# ---------------------------------------------------------------------------------------------- cx_Freeze
 build_exe_options = {
+    "build_exe": TARGET_DIR,
     "packages": [
-        "uvicorn",
-        "fastapi",
-        "starlette",
-        "wsproto",
-        "asyncio",
-        "ctypes",
-        "json",
-        "logging",
-        "telemetry",
-        "state_mgmt",
-        "circuit_data",
+        # server stack; uvicorn picks its loop / HTTP / WebSocket implementations by import string
+        "uvicorn", "fastapi", "starlette", "pydantic", "pydantic_core", "anyio", "h11", "httptools",
+        "websockets", "wsproto", "click",
+        # the app (backend/ is on sys.path, as in run_app.py)
+        "telemetry", "state_mgmt", "circuit_data",
     ],
+    "includes": ["app_paths", "overlay_manager", "backend.main"],
     "excludes": [
-        "torch",
-        "torchvision",
-        "torchaudio",
-        "scipy",
-        "matplotlib",
-        "tkinter",
-        "pandas",
-        "PyQt5",
-        "PyQt6",
-        "PySide6",
-        "test",
-        "unittest",
+        "tkinter", "test", "unittest", "pytest", "_pytest", "IPython", "numpy", "pandas", "scipy",
+        "matplotlib", "PIL", "torch", "torchvision", "torchaudio", "PyQt5", "PyQt6", "PySide6",
     ],
-    "include_files": include_files,
     "include_msvcr": True,
 }
 
-setup(
-    name="F1RaceEngineer",
-    version="1.0.0",
-    description="F1 AI Race Engineer - Pit Wall Telemetry & Engineer Radio Engine",
-    options={"build_exe": build_exe_options},
-    executables=[
-        Executable(
-            script="run_app.py",
-            target_name="F1RaceEngineer.exe",
-            base="Console",
-        )
-    ],
-)
+
+def run_setup():
+    setup(
+        name=APP_NAME,
+        version="1.0.0",
+        description="F1 AI Race Engineer - Pit Wall Telemetry & Engineer Radio",
+        options={"build_exe": build_exe_options},
+        executables=[Executable(script="run_app.py", target_name=EXE_NAME, base="console")],
+    )
+
+
+if any(cmd in sys.argv[1:] for cmd in ("build", "build_exe")):
+    check_not_running()
+    build_web_ui()
+    build_exe_options["include_files"] = include_files()   # after the web UI build: its file names change
+    set_user_data_aside()
+    try:
+        clean_target()
+        run_setup()
+        copy_overlay()
+    except BaseException:
+        if os.path.isdir(KEEP_DIR):
+            print(f"! Build failed. The previous build's app data is safe in {KEEP_DIR} "
+                  "(the next build puts it back)")
+        raise
+    put_user_data_back()
+    print(f"\nDone: {os.path.join(TARGET_DIR, EXE_NAME)}")
+else:
+    run_setup()

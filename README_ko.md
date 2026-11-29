@@ -25,6 +25,8 @@ python project/run_app.py
 
 브라우저가 `http://localhost:8080`으로 열려요. 열지 않으려면 `--no-browser`를 붙이거나 `F1_NO_BROWSER=1`을 설정하세요.
 
+**실행 파일(.exe) 만들기 (cx_Freeze):** `project/build.bat`을 실행하세요(또는 `pip install cx_Freeze` 후 `python project/setup.py build_exe`). `project/build/F1RaceEngineer/F1RaceEngineer.exe`가 만들어지고, 이 폴더는 Python 없이 실행돼요. exe를 더블클릭하면 시작하고, 콘솔 창을 닫으면 종료돼요. TV 오버레이는 여기서도 Node.js가 PATH에 있어야 해요. 다시 빌드해도 exe가 그 폴더에 저장한 녹화와 오버레이 설정은 그대로 남아요.
+
 **게임 설정 (설정 → 텔레메트리):** UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate 60Hz.
 
 **앱 설정 화면:**

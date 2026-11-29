@@ -18,6 +18,8 @@ import threading
 import time
 import urllib.request
 
+import app_paths
+
 logger = logging.getLogger(__name__)
 
 IS_WIN = sys.platform == "win32"
@@ -342,7 +344,7 @@ class OverlayManager:
         circuit_data/*_corners.json has every official turn of 24 tracks as lap distances, so we
         write them as overlay/curvas/<trackId>.json. Files the user edited by hand are left alone.
         """
-        src_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "circuit_data")
+        src_dir = app_paths.CIRCUIT_DATA_DIR
         dst_dir = os.path.join(self.dir, "curvas")
         written = 0
         try:
