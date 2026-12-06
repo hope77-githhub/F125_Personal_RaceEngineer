@@ -17,7 +17,7 @@
       "filename": "radio_check.mp3",
       "scenario": "Session Start & Radio Check",
       "badge": "RADIO CHECK",
-      "text": "Radio check, Max. Telemetry stream is active, tyres looking good.",
+      "text": "Radio check. Telemetry stream is active, tyres looking good.",
       "trigger": "session_start",
       "url": "/voice/clips/radio_check.mp3"
     },
@@ -188,7 +188,7 @@
       "filename": "box_window_open.mp3",
       "scenario": "Pit Stop Window Open",
       "badge": "PIT WINDOW",
-      "text": "Box window is open, Max. Standby for the pit call.",
+      "text": "Box window is open. Standby for the pit call.",
       "url": "/voice/clips/box_window_open.mp3"
     },
     {
@@ -198,7 +198,7 @@
       "filename": "box_this_lap.mp3",
       "scenario": "Immediate Pit Call (Box, Box!)",
       "badge": "BOX THIS LAP",
-      "text": "Box this lap, Max. Box this lap. Confirm we are boxing.",
+      "text": "Box this lap, box this lap. Confirm we are boxing.",
       "url": "/voice/clips/box_this_lap.mp3"
     },
     {

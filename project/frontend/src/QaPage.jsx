@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import RadioCatalog from './RadioCatalog';
 
 // QA tab (main screen): what the TV overlay can show and which game data it is getting.
 //  - source "live": the real overlay fed by F1 25 (port 8090)
@@ -54,6 +55,9 @@ const ELEMENTS = [
   { key: 'onboard', needs: [4, 1], opt: [],
     ko: ['온보드 카드', '보고 있는 차의 드라이버 이름, 팀, 차 번호'],
     en: ['Onboard card', 'Viewed car: driver name, team, car number'] },
+  { key: 'radio', needs: [4], opt: [],
+    ko: ['팀 라디오 카드', '엔지니어 무전이 나오는 동안 내 차(플레이어)의 이름·팀 색·번호·팀 로고와 무전 내용 (우측). 대시보드에서 무전이 재생될 때만 나와요'],
+    en: ['Team radio card', 'While the engineer talks: my car (the player) name, team colour, number, team logo and the words (right side). Only while the dashboard plays a radio line'] },
 ];
 
 const T = {
@@ -69,7 +73,7 @@ const T = {
     liveOff: (on) => (on ? '실제 오버레이가 아직 실행되지 않았어요. 게임 데이터가 들어오면 자동으로 시작돼요.' : '실제 오버레이 스위치가 꺼져 있어요 (대시보드의 TV 오버레이 버튼).'),
     demoOff: '데모가 꺼져 있어요. 레이스 또는 퀄리 데모를 시작하세요.',
     gameAge: (s) => (s == null ? '게임 데이터: 아직 없음' : s < 5 ? '게임 데이터: 수신 중' : `게임 데이터: ${s}초 전 마지막 수신`),
-    demoNote: '데모는 8초마다 노란 깃발 → VSC → SC → 레드 플래그 상황을 돌아가며 보여 주고, 패스티스트 랩 배너도 주기적으로 나와요.',
+    demoNote: '데모는 8초마다 노란 깃발 → VSC → SC → 레드 플래그 상황을 돌아가며 보여 주고, 패스티스트 랩 배너와 팀 라디오 카드(20초마다)도 나와요.',
     preview: '미리 보기',
     hud: '표시 요소 켜기/끄기',
     layout: '레이아웃',
@@ -122,7 +126,7 @@ const T = {
     liveOff: (on) => (on ? 'The real overlay is not running yet. It starts when game data arrives.' : 'The real overlay switch is OFF (TV overlay button on the dashboard).'),
     demoOff: 'The demo is off. Start a race or qualifying demo.',
     gameAge: (s) => (s == null ? 'Game data: none yet' : s < 5 ? 'Game data: arriving' : `Game data: last seen ${s}s ago`),
-    demoNote: 'Every 8 s the demo cycles through yellow flags, VSC, SC and a red flag, and shows the fastest-lap banner from time to time.',
+    demoNote: 'Every 8 s the demo cycles through yellow flags, VSC, SC and a red flag, and shows the fastest-lap banner from time to time and the team radio card every 20 s.',
     preview: 'Preview',
     hud: 'Elements on / off',
     layout: 'Layout',
@@ -435,6 +439,9 @@ export default function QaPage({ language = 'ko' }) {
             )}
           </div>
         )}
+
+        {/* what the engineer says and when (backend/radio) */}
+        <RadioCatalog language={language} />
       </div>
     </div>
   );

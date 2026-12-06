@@ -100,23 +100,47 @@ def test_no_race_brief_after_the_start_or_outside_a_race():
     assert not ev or ev.get("type") != "race_brief"
 
 
-def test_tyre_report_once_a_lap_with_strategy_at_most_every_three_laps():
+def test_tyre_report_every_third_lap_of_the_stint_with_strategy_at_most_every_three_laps():
     m, lapd = manager()
     m._triggered_voice_conditions.add("race_brief")
     lapd.m_currentLapTimeInMS, lapd.m_lapDistance = 30000, 900.0
-    m.car_status = NS(m_carStatusData=[NS(m_tyresAgeLaps=8, m_visualTyreCompound=17)] * 22)
-    m.car_damage = NS(m_carDamageData=[NS(m_tyresWear=[20.0, 19.0, 14.0, 14.0])] * 22)
+
+    def tyres(age, worst):
+        m.car_status = NS(m_carStatusData=[NS(m_tyresAgeLaps=age, m_visualTyreCompound=17)] * 22)
+        m.car_damage = NS(m_carDamageData=[NS(m_tyresWear=[worst, worst - 1.0, worst - 6.0, worst - 6.0])] * 22)
+
+    tyres(8, 20.0)
     lapd.m_currentLapNum = 9
-    ev = m.evaluate_voice_triggers()
+    ev = m.evaluate_voice_triggers()                         # the strategy call does not wait for a third lap
     assert ev["type"] == "tyre_report" and "race_strategy_manage" in ev["keys"] and ev["badge"] == "STRATEGY"
     m._last_voice_trigger_time = 0
     assert m.evaluate_voice_triggers() is ev                 # same lap: nothing new
-    lapd.m_currentLapNum = 10                                # next lap, same 3-lap block (9..11): rate only
+    tyres(9, 22.5)
+    lapd.m_currentLapNum = 10                                # 9 laps on the set, same 3-lap block (9..11): rate only
     m._last_voice_trigger_time = 0
     ev2 = m.evaluate_voice_triggers()
     assert ev2["type"] == "tyre_report" and ev2["keys"] == ["race_tyre_rate_2_5"] and ev2["badge"] == "TYRES"
+    tyres(10, 25.0)
+    lapd.m_currentLapNum = 11                                # 10 laps on the set: no report this lap
+    m._last_voice_trigger_time = 0
+    assert m.evaluate_voice_triggers() is ev2
+    tyres(11, 27.5)
     lapd.m_currentLapNum, lapd.m_lapDistance = 12, 900.0     # new block, 3 laps more wear: strategy again
-    m.car_status = NS(m_carStatusData=[NS(m_tyresAgeLaps=11, m_visualTyreCompound=17)] * 22)
-    m.car_damage = NS(m_carDamageData=[NS(m_tyresWear=[27.5, 26.0, 19.0, 19.0])] * 22)
     m._last_voice_trigger_time = 0
     assert "race_strategy_manage" in m.evaluate_voice_triggers()["keys"]
+
+
+def test_tyre_report_every_lap_when_set_to_one():
+    m, lapd = manager()
+    m._triggered_voice_conditions.add("race_brief")
+    m.TYRE_REPORT_EVERY_LAPS = 1
+    lapd.m_currentLapTimeInMS, lapd.m_lapDistance = 30000, 900.0
+    m.car_status = NS(m_carStatusData=[NS(m_tyresAgeLaps=4, m_visualTyreCompound=17)] * 22)
+    m.car_damage = NS(m_carDamageData=[NS(m_tyresWear=[4.0, 4.0, 3.0, 3.0])] * 22)
+    for lap in (5, 6, 7):
+        lapd.m_currentLapNum = lap
+        m._last_voice_trigger_time = 0
+        ev = m.evaluate_voice_triggers()
+        assert ev["type"] == "tyre_report" and ev["event_id"] and ev["keys"] == ["race_tyre_rate_1_0"]
+        first = ev if lap == 5 else first
+    assert ev is not first

@@ -1,6 +1,10 @@
 from circuit_data.manager import CircuitDataManager
 from state_mgmt.sessions import frame_session_uid, packet_session_uid, session_name, session_group, latest_recorded_circuit
 from state_mgmt import engineer_brain, setup_analysis, lap_debrief
+from radio import lines as radio_lines, situations as radio_situations, snapshot as radio_snapshot
+from radio.calls import IMPORTANT as RADIO_IMPORTANT, URGENT as RADIO_URGENT
+from radio.director import RadioDirector, speech_seconds
+from telemetry.f1_types import event as game_event
 import app_paths
 import math
 import logging
@@ -43,7 +47,7 @@ ENGINEER_VOICE_CLIPS = [
         "filename": "engineer_voice1.mp3",
         "url": "/voice/engineer_voice1.mp3",
         "category": "radio_check",
-        "text": "Radio check, Max. Telemetry stream is active, tyres looking good.",
+        "text": "Radio check. Telemetry stream is active, tyres looking good.",
         "text_ko": "라디오 체크 완료, 막스. 텔레메트리 연결 정상 작동 중이며 타이어 상태 양호합니다.",
         "scenario": "세션 시작 & 라디오 체크 (Session Start / Radio Check)",
     },
@@ -157,6 +161,7 @@ class StateManager:
         self.lap_data = None
         self.car_setups = None
         self.car_telemetry = None
+        self.car_telemetry2 = None       # packet 16: active aero / overtake mode, and which rules the car runs
         self.car_status = None
         self.car_damage = None
         self.motion = None
@@ -186,6 +191,11 @@ class StateManager:
         self._triggered_voice_conditions = set()
         self._current_voice_event = None
         self._debrief_prev_turn = None   # turn named by the last lap debrief (qualifying: "still costing us")
+        self._radio = RadioDirector()    # situation calls: start, positions, gaps, pit, flags ... (backend/radio)
+        self._race_pace_lap = -99        # lap of the last race call about a slower lap
+        self._tyre_deg_lap = -99         # lap of the last high-wear call (the wear report then waits a lap)
+        self._radio_events = []          # game events (packet 3) since the last radio tick: (code, details)
+        self._radio_seq = 0              # counts the director's calls (part of their event id)
 
         # Session identity (m_sessionUID in every packet header, m_sessionType in the Session packet).
         # Lap history, references and radio state belong to ONE session; a new UID starts fresh.
@@ -248,6 +258,13 @@ class StateManager:
             self._track_lap_flags()
             self._process_lap_transitions()
             self._buffer_telemetry()
+        elif packet_id == 3:
+            code, details = game_event.decode(packet)
+            if code == "FLBK":
+                self._radio.reset()            # a flashback rewinds the session: the radio starts from a new baseline
+                self._radio_events = []
+            elif code in self.RADIO_EVENT_CODES:
+                self._radio_events = (self._radio_events + [(code, details)])[-40:]
         elif packet_id == 4:
             self.participants = packet
         elif packet_id == 5:
@@ -260,6 +277,8 @@ class StateManager:
             self.car_status = packet
         elif packet_id == 10:
             self.car_damage = packet
+        elif packet_id == 16:
+            self.car_telemetry2 = packet
         elif packet_id == 11:
             car_idx = getattr(packet, "m_carIdx", None)
             if car_idx is not None:
@@ -365,6 +384,11 @@ class StateManager:
         self._current_voice_event = None
         self._last_voice_trigger_time = 0.0
         self._debrief_prev_turn = None
+        self._radio.reset()
+        self._race_pace_lap = -99
+        self._tyre_deg_lap = -99
+        self._radio_events = []
+        self._radio_ers_capacity = radio_snapshot.ERS_MIN_CAPACITY_J
         self._preloaded_session_uid = None
         self._lap_flags = {}
         self._lap_tyre_acc = {}
@@ -1499,7 +1523,9 @@ class StateManager:
             return f"Box Window Open: {tyre_name} compound at {avg_w}% avg wear (peak {max_w}%). Recommend pit stop within 2 laps.{corner_tip}"
         return f"Stint Optimal on {tyre_name} ({avg_w}% avg wear, {rem_laps} laps remaining). Tyre temps & degradation stable.{corner_tip}"
 
-    def get_frontend_payload(self, units="metric"):
+    def get_frontend_payload(self, units="metric", radio=True):
+        """radio: work out the engineer's next call (False: no game data is arriving; the payload carries no
+        voice event, and the radio's state is not advanced)."""
         if not all([self.session, self.lap_data, self.car_telemetry]):
             return {"status": "waiting_for_data"}
 
@@ -1697,7 +1723,8 @@ class StateManager:
                 if comp:
                     sector_comparisons["vs_leader"] = comp
 
-        voice_event = self.evaluate_voice_triggers(is_replay=False)
+        paused = safe_int(getattr(self.session, "m_gamePaused", 0)) == 1 if self.session else False
+        voice_event = self.evaluate_voice_triggers(is_replay=False) if radio and not paused else None
 
         return {
             "status": "live",
@@ -1948,6 +1975,7 @@ class StateManager:
                 "text": text,
                 "segments": [phrase] if phrase else [prefix, num_file, suffix],
                 "fallback_url": "/voice/clips/radio_check.mp3",
+                "priority": 100 if delta_sec >= 1.0 else 50,   # a box call cuts into the line on air
                 "measured_val": round(delta_sec, 2),
                 "timestamp": now,
                 "event_id": f"stitch_pace_{int(now*1000)}"
@@ -1955,7 +1983,8 @@ class StateManager:
 
         return None
 
-    def _brain_event(self, keys, text, text_ko, kind, title, badge, details=None, now=None, question=None):
+    def _brain_event(self, keys, text, text_ko, kind, title, badge, details=None, now=None, question=None,
+                     category=None):
         """Radio event from engineer_brain line keys (only files that exist are played)."""
         now = now or time.time()
         base = app_paths.DATA_DIR
@@ -1964,7 +1993,7 @@ class StateManager:
         return {
             "id": f"{kind}_{(keys or ['none'])[0]}",
             "type": kind,
-            "category": "qa" if kind == "qa_answer" else "setup",
+            "category": category or ("qa" if kind == "qa_answer" else "setup"),
             "title": title,
             "badge": badge,
             "text": text,
@@ -1982,7 +2011,8 @@ class StateManager:
         """Everything engineer_brain.answer() needs, read from the live state."""
         p = self.player_car_index
         snap = {"group": session_group(self.session_type), "laps": self._completed_laps(p),
-                "setup": self._player_setup_dict()}
+                "setup": self._player_setup_dict(),
+                "drs": radio_snapshot._drs_rules(self, self.session, p)}     # pre-2026 rules: DRS wording
         pl = None
         cur = 0
         try:
@@ -2067,20 +2097,30 @@ class StateManager:
         ev["intent"] = res["intent"]
         return ev
 
-    # Which radio-call families the engineer uses in each session type (no per-corner braking metres: a real
-    # engineer names the turn that cost the time, after the lap).
+    # Which radio-call families of this class the engineer uses in each session type (no per-corner braking
+    # metres: a real engineer names the turn that cost the time, after the lap). The situation calls of
+    # backend/radio (start, positions, gaps, pit stops, flags, penalties, the car, weather, laps to go, the
+    # finish, the qualifying cut) carry their own sessions and come on top of these.
     #  practice   : car and pace - a lap debrief when a lap loses a lot (how much, which turn, why), a new best
     #               with the timesheet position, setup calls (tyres, downforce, balance, traction), the long-run
     #               tyre life, high tyre wear
     #  qualifying : every push lap - off your best by how much, in which sector, at which turn and why, and
     #               "focus on that one" when the same turn costs time again
-    #  race       : race craft - setup brief before the start, gap to the car ahead, tyre wear per lap and
-    #               strategy, box calls, pace: the turn and cause of a big lap loss
+    #  race       : setup brief before the start, tyre wear per lap and strategy, pace: the turn and cause of a
+    #               big lap loss
     SESSION_RADIO_PLAN = {
         "practice": {"lap_debrief", "setup", "stint", "tyre_deg"},
         "qualifying": {"lap_debrief"},
-        "race": {"race_brief", "race_pace", "tyre_deg", "box", "gap", "tyre_report"},
+        "race": {"race_brief", "race_pace", "tyre_deg", "tyre_report"},
     }
+    RADIO_MIN_GAP_S = 6.0          # between the starts of two radio calls ...
+    RADIO_PAUSE_S = 1.0            # ... and at least this long after the line on air has ended
+    RADIO_CUT_IN_S = 1.5           # an urgent call (safety car, box, flags) may cut in after this
+    TYRE_REPORT_EVERY_LAPS = 3     # race: the wear-per-lap report comes every this many laps of a stint (1: every lap)
+    PACE_DROP_TYRE_WEAR = 35.0     # % worn: only from here a lap 1 s slower is put down to the tyres (box call)
+    RACE_PACE_TALK_M = 1500.0      # race: a slower lap is talked about in the first part of the next lap only
+    RACE_PACE_EVERY_LAPS = 3       # ... and at most this often (an engineer does not nag every lap)
+    RADIO_EVENT_CODES = {"SCAR", "RDFL", "COLL", "CHQF", "LGOT", "FTLP", "RTMT", "PENA", "DTSV", "SGSV"}
     DEBRIEF_WINDOW_M = (150.0, 1200.0)       # lap distance after the line where the lap debrief is given
     PRACTICE_TALK_M = (150.0, 3000.0)        # practice setup / long-run calls (after the debrief)
 
@@ -2236,14 +2276,23 @@ class StateManager:
         to dynamically trigger the most accurate English Red Bull engineer radio voice clip from manifest.json.
         """
         now = time.time()
-        # Cooldown between automatic radio calls (one call is ~3-5 s long)
-        cooldown_ok = now - self._last_voice_trigger_time >= 6.0
         group = session_group(self.session_type)
         if safe_int(self.session_type) == 18:
             group = "qualifying"   # time trial: every lap is a push lap, no tyre wear or rivals to talk about
         plan = self.SESSION_RADIO_PLAN.get(group, self.SESSION_RADIO_PLAN["practice"])
-        if not cooldown_ok:
-            return self._current_voice_event
+
+        # The situation detectors (backend/radio) see every tick, also while a line is on air, so no change of
+        # state is missed. Their calls wait with the director.
+        events, self._radio_events = self._radio_events, []
+        snap = radio_snapshot.take(self, now, events)
+        self._radio.observe(snap)
+
+        # Pause between calls: long enough for the line on air to end. Only an urgent call cuts in.
+        on_air = self._current_voice_event or {}
+        since = now - self._last_voice_trigger_time
+        if since < max(self.RADIO_MIN_GAP_S, speech_seconds(on_air.get("text")) + self.RADIO_PAUSE_S):
+            call = self._radio.take(now, min_priority=RADIO_URGENT) if since >= self.RADIO_CUT_IN_S else None
+            return self._radio_call_event(call, now) if call else self._current_voice_event
 
         clips = self.load_voice_manifest()
         clip_map = {c["id"]: c for c in clips}
@@ -2275,6 +2324,14 @@ class StateManager:
                     self._last_voice_trigger_time = now
                     self._current_voice_event = ev
                     return ev
+
+        # 1c. Situation calls that matter now (places won and lost, pit lane, flags, penalties, damage ...)
+        call = self._radio.take(now, min_priority=RADIO_IMPORTANT)
+        if call:
+            return self._radio_call_event(call, now)
+        if snap.finished or snap.in_pit:
+            call = self._radio.take(now)       # after the flag / in the pit lane: no lap-by-lap calls
+            return self._radio_call_event(call, now) if call else self._current_voice_event
 
         # Extract player telemetry state
         player_idx = self.player_car_index
@@ -2311,13 +2368,17 @@ class StateManager:
                 if diffs:
                     wear_rate_per_lap = sum(diffs) / len(diffs)
 
-        # High deg check (>5% or >10% per lap)
-        if "tyre_deg" not in plan:
+        # High deg check (>5% or >10% per lap): once per stint each, from the third lap on a set (both laps of the
+        # rate are then on this set), and not on the last lap of a race
+        last_lap = group == "race" and snap.laps_left == 1
+        stint_id = snap.lap - snap.tyre_age          # the lap this set went on: the same for the whole stint
+        if "tyre_deg" not in plan or snap.tyre_age < 2 or last_lap:
             wear_rate_per_lap = 0.0
         if wear_rate_per_lap >= 10.0:
-            cond_key = f"tyre_crit_10_{num_completed_laps}"
+            cond_key = f"tyre_crit_10_{stint_id}"
             if cond_key not in self._triggered_voice_conditions:
                 self._triggered_voice_conditions.add(cond_key)
+                self._tyre_deg_lap = snap.lap
                 if tyre_name == "Soft":
                     return emit_event("tyre_soft_deg_10pct", "critical_wear_10")
                 elif tyre_name == "Hard":
@@ -2327,9 +2388,10 @@ class StateManager:
                 else:
                     return emit_event("tyre_med_deg_10pct", "critical_wear_10")
         elif wear_rate_per_lap >= 5.0:
-            cond_key = f"tyre_high_5_{num_completed_laps}"
+            cond_key = f"tyre_high_5_{stint_id}"
             if cond_key not in self._triggered_voice_conditions:
                 self._triggered_voice_conditions.add(cond_key)
+                self._tyre_deg_lap = snap.lap
                 if tyre_name == "Soft":
                     return emit_event("tyre_soft_deg_5pct", "high_wear_5")
                 elif tyre_name == "Hard":
@@ -2339,15 +2401,7 @@ class StateManager:
                 else:
                     return emit_event("tyre_med_deg_5pct", "high_wear_5")
 
-        # 3. Box Window & Pit Strategy (race only)
-        if "box" not in plan:
-            max_wear = 0.0
-        if max_wear >= 45.0 and "box_this_lap" not in self._triggered_voice_conditions:
-            self._triggered_voice_conditions.add("box_this_lap")
-            return emit_event("box_this_lap", "critical_wear_box")
-        elif max_wear >= 38.0 and "box_window_open" not in self._triggered_voice_conditions:
-            self._triggered_voice_conditions.add("box_window_open")
-            return emit_event("box_window_open", "pit_window_open")
+        # 3. Box calls: radio/situations/pit.py (per stint, with the rejoin position)
 
         try:
             p_lap_now = self.lap_data.m_lapData[player_idx]
@@ -2363,10 +2417,12 @@ class StateManager:
             if ev:
                 return ev
 
-        # 5. Race pace vs the previous lap (SC / VSC and pit laps excluded): >= 1.0 s slower -> box call;
-        #    0.45-1.0 s slower -> the turn that cost the time and why (the plain pace-drop call when no turn
-        #    stands out); 0.2-1.0 s faster -> pace is strong
-        if num_completed_laps >= 2 and "race_pace" in plan:
+        # 5. Race pace vs the previous lap (SC / VSC and pit laps excluded): 1.0-3.0 s slower on worn tyres ->
+        #    box call, on tyres that are still fine -> the turn that cost the time and why (else "reset");
+        #    0.45-1.0 s slower -> the turn and why (nothing when no turn stands out: no invented causes).
+        #    A quicker lap is called by radio/situations/pace.py with the real number.
+        if (num_completed_laps >= 2 and "race_pace" in plan and 0.0 <= lap_dist <= self.RACE_PACE_TALK_M
+                and cur_lap - self._race_pace_lap >= self.RACE_PACE_EVERY_LAPS and not last_lap):
             # lap_history entries store "time_ms" (older caches used "lap_time_ms")
             last_lap_ms = safe_int(hist[-1].get("time_ms", 0) or hist[-1].get("lap_time_ms", 0))
             prev_lap_ms = safe_int(hist[-2].get("time_ms", 0) or hist[-2].get("lap_time_ms", 0))
@@ -2378,21 +2434,31 @@ class StateManager:
                     cond_key = f"pace_drop_1s_{num_completed_laps}"
                     if cond_key not in self._triggered_voice_conditions:
                         self._triggered_voice_conditions.add(cond_key)
-                        stitched = self.build_modular_stitched_event("pace_drop", pace_delta_sec)
-                        if stitched:
-                            self._current_voice_event = stitched
-                            return self._current_voice_event
+                        self._race_pace_lap = cur_lap
+                        left = snap.laps_left
+                        if max_wear >= self.PACE_DROP_TYRE_WEAR and (left is None or left > 3):
+                            stitched = self.build_modular_stitched_event("pace_drop", pace_delta_sec)
+                            if stitched:
+                                self._current_voice_event = stitched
+                                return self._current_voice_event
+                        else:
+                            ev = self._race_lap_loss_event(hist[-1], hist[-2], now)
+                            if ev:
+                                return ev
+                            en, ko = radio_lines.join(["pace_reset"])
+                            ev = self._brain_event(["pace_reset"], en, ko, kind="race_pace",
+                                                   title=f"Lap {hist[-1].get('lap')}: off the pace", badge="PACE",
+                                                   details=[f"{pace_delta_sec:+.3f}s vs the lap before"], now=now,
+                                                   category="pace")
+                            return self._set_event(ev, now)
                 elif 0.45 <= pace_delta_sec < 1.0:
                     cond_key = f"pace_drop_half_{num_completed_laps}"
                     if cond_key not in self._triggered_voice_conditions:
                         self._triggered_voice_conditions.add(cond_key)
                         ev = self._race_lap_loss_event(hist[-1], hist[-2], now)
-                        return ev or emit_event("pace_drop_half_sec", "pace_drop_half_sec")
-                elif -1.0 < pace_delta_sec <= -0.2:  # clip says "negative two tenths"
-                    cond_key = f"pace_green_{num_completed_laps}"
-                    if cond_key not in self._triggered_voice_conditions:
-                        self._triggered_voice_conditions.add(cond_key)
-                        return emit_event("pace_green", "pace_improvement")
+                        if ev:
+                            self._race_pace_lap = cur_lap
+                            return ev
 
         # 6. Practice setup calls (after the debrief, 150-3000 m into the lap): at most one per lap, the same
         #    call at most once every 4 laps. Our tyres first (temperatures / wear, docs/SETUP_GUIDE.md §3), then
@@ -2426,31 +2492,13 @@ class StateManager:
                                            title="Long run: tyre life", badge="TYRES", details=res["details"], now=now)
                     return self._set_event(ev, now)
 
-        # 7. Rival Gap Quantization (race only - in practice/qualifying "car ahead" is meaningless)
-        if "gap" in plan and self.lap_data and hasattr(self.lap_data, "m_lapData"):
-            try:
-                p_lap = self.lap_data.m_lapData[player_idx]
-                gap_raw_ms = safe_int(getattr(p_lap, "m_deltaToCarInFrontMSPart", 0))
-                lap_dist = safe_float(getattr(p_lap, "m_lapDistance", -1.0), -1.0)
-                cur_lap = safe_int(getattr(p_lap, "m_currentLapNum", 0))
-                # Once per lap, on the main straight after the line (150-600 m), and only for a
-                # meaningful race gap (< 10 s; larger values are lapped/unrelated cars)
-                if 0 < gap_raw_ms < 10000 and 150.0 <= lap_dist <= 600.0:
-                    gap_sec = gap_raw_ms / 1000.0
-                    cond_key = f"gap_ahead_lap{cur_lap}"
-                    if cond_key not in self._triggered_voice_conditions:
-                        self._triggered_voice_conditions.add(cond_key)
-                        # Build exact modular stitched gap event (e.g. 1.4s gap)
-                        stitched = self.build_modular_stitched_event("gap_ahead", gap_sec)
-                        if stitched:
-                            self._current_voice_event = stitched
-                            return self._current_voice_event
-            except Exception:
-                pass
+        # 7. Gaps to the cars ahead and behind: radio/situations/gaps.py
 
-        # 8. Race: tyre wear per lap on this set, once a lap after the gap call (700-1500 m); a strategy call
-        #    is added (at most every 3 laps) when that rate reaches the wear limit before the ideal pit lap
-        if "tyre_report" in plan and self.lap_data and self.car_status and self.car_damage:
+        # 8. Race: tyre wear per lap on this set, after the gap call (700-1500 m), every TYRE_REPORT_EVERY_LAPS
+        #    laps of the stint; whenever that rate reaches the wear limit before the ideal pit lap a strategy call
+        #    comes with it (at most every 3 laps). Not under a safety car.
+        if ("tyre_report" in plan and self.lap_data and self.car_status and self.car_damage and snap.sc == 0
+                and not last_lap):
             try:
                 p_lap = self.lap_data.m_lapData[player_idx]
                 lap_dist = safe_float(getattr(p_lap, "m_lapDistance", -1.0), -1.0)
@@ -2466,7 +2514,9 @@ class StateManager:
                         safe_int(getattr(self.session, "m_pitStopWindowIdealLap", 0)) if self.session else 0,
                         safe_int(getattr(self.session, "m_pitStopWindowLatestLap", 0)) if self.session else 0,
                         with_strategy=strat_key not in self._triggered_voice_conditions)
-                    if res:
+                    due = (age >= self.TYRE_REPORT_EVERY_LAPS and age % self.TYRE_REPORT_EVERY_LAPS == 0
+                           and self._tyre_deg_lap != cur_lap)       # one tyre call a lap
+                    if res and (res["strategy"] or due):
                         if res["strategy"]:
                             self._triggered_voice_conditions.add(strat_key)
                         ev = self._brain_event(res["keys"], res["text"], res["text_ko"], kind="tyre_report",
@@ -2479,7 +2529,55 @@ class StateManager:
             except Exception:
                 pass
 
+        # 9. The other situation calls (gaps, laps to go, pace, fuel, battery ...)
+        call = self._radio.take(now)
+        if call:
+            return self._radio_call_event(call, now)
         return self._current_voice_event
+
+    def _radio_call_event(self, call, now):
+        """A call of the radio director (backend/radio) as a voice event."""
+        sit = call.situation
+        en, ko = radio_lines.join(call.keys)
+        ev = self._brain_event(call.keys, en, ko, kind="radio", title=sit.title, badge=sit.badge,
+                               details=call.details, now=now, category=radio_situations.TOPIC_OF[sit.id])
+        ev["situation"] = sit.id
+        ev["priority"] = call.priority
+        self._radio_seq += 1               # the dashboard plays an event once, by its id: never reuse one
+        ev["event_id"] = f"radio_{sit.id}_{self._radio_seq}_{int(now * 1000)}"
+        return self._set_event(ev, now)
+
+    SECTOR_DELTA_MAX_MS = 1500     # a bigger sector difference is a stop or an incident, not pace
+
+    def radio_sector_deltas_ahead(self):
+        """(s1, s2, s3) in s: our sector times minus those of the car one place ahead, on the last lap both
+        finished (+ = we are slower). None when there is no such lap, when our lap had a safety car or a pit
+        stop, or when a sector differs by more than SECTOR_DELTA_MAX_MS (his stop, an incident)."""
+        p = self.player_car_index
+        try:
+            laps = self.lap_data.m_lapData
+            pos, cur = safe_int(laps[p].m_carPosition), safe_int(laps[p].m_currentLapNum)
+            ahead = next((i for i, c in enumerate(laps) if pos > 1 and safe_int(getattr(c, "m_carPosition", 0)) == pos - 1), None)
+        except Exception:
+            return None
+        if ahead is None:
+            return None
+        done = [c for c in (self.get_sector_comparison(p, ahead) or []) if c.get("lap", 0) < cur]
+        if not done:
+            return None
+        last = done[-1]
+        flags = self._lap_flags.get(last["lap"]) or {}
+        deltas = [sec["delta_ms"] for sec in last["sectors"]]
+        if (flags.get("sc") or flags.get("pit") or any(sec["player_ms"] <= 0 or sec["rival_ms"] <= 0 for sec in last["sectors"])
+                or any(abs(d) > self.SECTOR_DELTA_MAX_MS for d in deltas)):
+            return None
+        return tuple(d / 1000.0 for d in deltas)
+
+    def radio_sample_event(self, situation_id):
+        """QA page: play an example call of a situation. None for an unknown id."""
+        if situation_id not in radio_situations.SITUATIONS:
+            return None
+        return self._radio_call_event(self._radio.sample(situation_id), time.time())
 
     def _race_not_started(self):
         """On the grid / formation lap: lap 1 and the lap clock not running yet."""

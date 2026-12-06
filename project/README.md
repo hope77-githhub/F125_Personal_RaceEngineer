@@ -126,6 +126,8 @@ flowchart TD
 
 ## 🎙️ AI 레이스 엔지니어 무전 보이스 (Engineer Voice & Modular Audio Stitching 시스템)
 
+> 지금의 무전 구성(상황 콜 73개, 우선순위, 문구 작성 규칙, 목소리 추가 방법)은 [`backend/radio/README.md`](backend/radio/README.md)와 [`docs/ENGINEER_VOICE_LINES.md`](docs/ENGINEER_VOICE_LINES.md)가 기준이에요. 아래 1장은 음성 시스템을 처음 만들 때의 설계 기록이라 지금과 다른 부분이 있어요(예: 브레이킹 거리 무전은 랩 디브리프로 바뀌었고, 피트·갭 무전은 `backend/radio`로 옮겼어요).
+
 **레드불 엔지니어(Red Bull Engineer)** 페르소나의 고품질 영문 무전과, 실측 텔레메트리 수치(거리, 갭, 마모율, 델타)를 정밀 조립하는 **모듈러 오디오 스티칭 엔진(Modular Audio Stitching Engine with 35ms Equal-Power Crossfade & F1 Radio FX)**이 구축되어 있습니다.
 
 ### 1. 5대 핵심 영역 정밀 매핑 아키텍처
@@ -136,7 +138,7 @@ ightarrow$ `[Braking was about]` + `[13]` + `[meters early on entry.]`를 35ms �
    * 이전 랩 대비 탈출 가속 저하, 리어 슬립/휠스핀, 스틴트 누적 마모로 인한 스로틀 지연 전개 실시간 피드백.
 3. **타이어 컴파운드별 마모도 (Soft / Medium / Hard) & 박스 윈도우**:
    * 랩당 마모율 $> 5\%$ (High Deg) 및 $> 10\%$ (Critical Deg) 감지 시 컴파운드별 맞춤 무전 발화.
-   * 타이어 마모 $45\%$ 도달 시 즉시 피트스톱 지시 (*"Box this lap, Max. Box this lap. Confirm we are boxing."*).
+   * 타이어 마모 $45\%$ 도달 시 스틴트마다 피트스톱 지시 (*"Box, box. Box this lap, the tyres are finished."*).
 4. **페이스 델타 트래킹 & 1.0s 이상 지연 시 즉각 피트 지시**:
    * 이전 랩 대비 랩타임 델타 지속 추적.
    * **1.0초 이상 페이스 급락 시**: *"Pace dropped by {X} seconds. Tyres are finished, box this lap!"* 무전 발화.
@@ -163,6 +165,9 @@ backend/data/voice/
 ├── GP_1~4.mp3                # 추가 학습용 레퍼런스 (TRAINING_SCRIPTS.md 대본으로 생성)
 ├── clips/                    # 완결형 단일 무전 클립들 (radio_check, box_this_lap 등)
 ├── phrases/                  # 숫자별 통문장 (brake_early_13, gap_ahead_0_8, pace_drop_1_2 …) — 조각 조립보다 우선 사용
+├── setup/ qa/ race/ debrief/ # 셋업 조언, 질문 답변, 레이스 브리핑·타이어 전략, 랩 디브리프 문장
+├── start/ position/ gaps/ pit/ pace/ flags/ penalties/ car/ weather/ progress/ finish/ qualifying/
+│                             # 상황 콜 문장 (backend/radio/lines 의 주제와 같은 이름)
 ├── segments/                 # 모듈러 조립용 오디오 조각들 (총 62개, 0.75MB 초경량!)
 │   ├── prefixes/             # "Braking was about", "Gap to car ahead is", ...
 │   ├── numbers/              # 1~30, 0_5, 1_4, 1_5, 2_0, 5_percent, ...

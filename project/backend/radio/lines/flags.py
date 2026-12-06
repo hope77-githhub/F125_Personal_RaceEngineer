@@ -1,0 +1,38 @@
+"""Safety car, virtual safety car and flags. These cut into whatever the engineer was saying."""
+FOLDER = "flags"
+TITLE = "세이프티카·깃발"
+
+LINES = {
+    "sc_deployed": ("Safety car, safety car. Slow down and keep your delta positive.",
+                    "세이프티카입니다. 속도를 줄이고 델타를 플러스로 유지하세요."),
+    "sc_box": ("This is a cheap stop. Box this lap, box this lap.",
+               "지금이 싸게 피트인할 기회입니다. 이번 랩에 들어오세요."),
+    "sc_stay_out": ("We stay out. Keep heat in the tyres and the brakes.",
+                    "그대로 갑니다. 타이어와 브레이크 온도를 유지하세요."),
+    "sc_in_this_lap": ("Safety car in this lap. Warm the tyres, the leader controls the restart.",
+                       "세이프티카가 이번 랩에 들어갑니다. 타이어를 데우세요. 재출발은 선두가 정합니다."),
+    "sc_restart": ("Green flag, green flag. We are racing, go.",
+                   "그린 플래그입니다. 레이스 재개, 가세요."),
+    "vsc_deployed": ("Virtual safety car. Stay positive on the delta.",
+                     "버추얼 세이프티카입니다. 델타를 플러스로 유지하세요."),
+    "vsc_ending": ("The virtual safety car is ending. Get ready to go.",
+                   "버추얼 세이프티카가 곧 끝납니다. 준비하세요."),
+    "vsc_ended": ("The track is clear. Back to racing, push.",
+                  "트랙이 정리됐습니다. 레이스 재개, 밀어붙이세요."),
+    "flag_yellow": ("Yellow flag ahead. No overtaking, be ready to lift.",
+                    "앞에 옐로 플래그입니다. 추월 금지, 속도를 줄일 준비를 하세요."),
+    "flag_yellow_s1": ("Yellow flag in sector one. No overtaking, be ready to lift.",
+                       "섹터 1에 옐로 플래그입니다. 추월 금지, 속도를 줄일 준비를 하세요."),
+    "flag_yellow_s2": ("Yellow flag in sector two. No overtaking, be ready to lift.",
+                       "섹터 2에 옐로 플래그입니다. 추월 금지, 속도를 줄일 준비를 하세요."),
+    "flag_yellow_s3": ("Yellow flag in sector three. No overtaking, be ready to lift.",
+                       "섹터 3에 옐로 플래그입니다. 추월 금지, 속도를 줄일 준비를 하세요."),
+    "flag_yellow_quali": ("Yellow flag on track. Lift, that lap is compromised.",
+                          "옐로 플래그입니다. 속도를 줄이세요. 이번 랩은 어렵습니다."),
+    "flag_clear": ("The track is clear. Green flag.",
+                   "트랙이 정리됐습니다. 그린 플래그입니다."),
+    "flag_blue": ("Blue flag. Let the faster car through and lose as little time as you can.",
+                  "블루 플래그입니다. 빠른 차를 보내 주고 시간 손실을 줄이세요."),
+    "flag_red": ("Red flag, red flag. Slow down and come back to the pit lane.",
+                 "레드 플래그입니다. 속도를 줄이고 피트 레인으로 돌아오세요."),
+}

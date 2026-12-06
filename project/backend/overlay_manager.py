@@ -401,6 +401,27 @@ class OverlayManager:
         threading.Thread(target=send, name="overlay-toast", daemon=True).start()
         return True
 
+    def radio(self, action, line_id, text="", delay_ms=0, duration_ms=0, driver=""):
+        """Team radio card on the overlay (server.js /api/radio): 'start' when the web app starts playing an
+        engineer line (driver: the question it answers, if any), 'end' when it stops. Sent from a thread, like
+        toast()."""
+        if not self.forwarding or action not in ("start", "end"):
+            return False
+        body = json.dumps({"action": action, "id": str(line_id)[:80], "text": str(text)[:400],
+                           "delayMs": int(delay_ms or 0), "durationMs": int(duration_ms or 0),
+                           "driver": str(driver or "")[:160]}).encode("utf-8")
+
+        def send():
+            req = urllib.request.Request(f"http://127.0.0.1:{self.http_port}/api/radio", data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(req, timeout=1.0).close()
+            except Exception as e:
+                logger.debug(f"Overlay radio card not sent: {e}")
+
+        threading.Thread(target=send, name="overlay-radio", daemon=True).start()
+        return True
+
     def set_ui(self, key, value):
         """Switch one overlay HUD on/off (server.js /api/ui {set, value})."""
         body = json.dumps({"set": key, "value": bool(value)}).encode("utf-8")

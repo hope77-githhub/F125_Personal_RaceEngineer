@@ -22,7 +22,9 @@ const i18n = {
     radioPlan: [
       "Practice: car and pace - a lap debrief when a lap loses a lot (which turn and why), your timesheet position on a new best, setup advice, long-run tyre life",
       "Qualifying: after every push lap - how far off your best, which sector and turn cost the time and why, and which turn to focus on",
-      "Race: setup brief before the start, gap to the car ahead, tyre wear and strategy, pit calls, the turn behind a big lap loss",
+      "Race: setup brief and formation lap, how the start went, places won and lost, gaps ahead and behind with the trend, the tyres of the cars around you, attack / defend calls, backmarkers, pit window, box calls and where you rejoin, the out lap, tyre wear and strategy, the turn behind a slow lap",
+      "Race incidents: safety car and VSC with the pit decision, yellow / blue / red flags, track limits and penalties (yours and your rivals'), a spin, contact and damage, fuel, battery, tyre temperatures, rain, laps to go, the chequered flag",
+      "Practice and qualifying also get: flags, time left in the session, rain, damage, and in Q1 / Q2 where you stand against the cut",
       "Any session: ask questions from \"Ask the engineer\" on the dashboard",
     ],
     persona: "Engineer Persona",
@@ -93,7 +95,9 @@ const i18n = {
     radioPlan: [
       "프랙티스: 차량·페이스 중심 - 랩에서 시간을 많이 잃으면 어느 코너에서 왜 잃었는지, 베스트 랩이면 타임시트 순위, 셋업 조언, 롱런 타이어 수명",
       "퀄리파잉: 푸시 랩마다 - 베스트보다 몇 초 느렸는지, 어느 섹터·코너에서 왜 잃었는지, 어느 코너에 집중할지",
-      "레이스: 출발 전 셋업 브리핑, 앞차 갭, 타이어 마모·전략, 피트인 콜, 랩 타임이 크게 떨어지면 원인 코너",
+      "레이스: 셋업 브리핑·포메이션 랩, 출발 결과, 순위 변동, 앞·뒤차 갭과 추세, 주변 차의 타이어, 공격·방어 조언, 백마커, 피트 윈도우·피트인 콜·복귀 순위, 아웃랩, 타이어 마모·전략, 느려진 랩의 원인 코너",
+      "레이스 돌발 상황: 세이프티카·VSC(피트 판단 포함), 옐로·블루·레드 플래그, 트랙 리밋·페널티(내 차와 상대 차), 스핀, 접촉·손상, 연료, 배터리, 타이어 온도, 비, 남은 랩, 체커 플래그",
+      "프랙티스·퀄리파잉 공통: 깃발, 세션 남은 시간, 비, 손상. Q1·Q2에서는 컷 통과 여부",
       "모든 세션: 대시보드의 '엔지니어에게 질문'에서 질문 가능",
     ],
     persona: "엔지니어 페르소나 선택",
@@ -240,7 +244,7 @@ const DEFAULT_MANIFEST_CLIPS = [
     "filename": "radio_check.mp3",
     "scenario": "Session Start & Radio Check",
     "badge": "RADIO CHECK",
-    "text": "Radio check, Max. Telemetry stream is active, tyres looking good.",
+    "text": "Radio check. Telemetry stream is active, tyres looking good.",
     "trigger": "session_start",
     "url": "/voice/clips/radio_check.mp3"
   },
@@ -363,7 +367,7 @@ const DEFAULT_MANIFEST_CLIPS = [
     "filename": "box_window_open.mp3",
     "scenario": "Pit Stop Window Open",
     "badge": "PIT WINDOW",
-    "text": "Box window is open, Max. Standby for the pit call.",
+    "text": "Box window is open. Standby for the pit call.",
     "url": "/voice/clips/box_window_open.mp3"
   },
   {
@@ -373,7 +377,7 @@ const DEFAULT_MANIFEST_CLIPS = [
     "filename": "box_this_lap.mp3",
     "scenario": "Immediate Pit Call (Box, Box!)",
     "badge": "BOX THIS LAP",
-    "text": "Box this lap, Max. Box this lap. Confirm we are boxing.",
+    "text": "Box this lap, box this lap. Confirm we are boxing.",
     "url": "/voice/clips/box_this_lap.mp3"
   },
   {
@@ -847,6 +851,20 @@ const bufferToWavUrl = (buf) => {
   return URL.createObjectURL(new Blob([view.buffer], { type: 'audio/wav' }));
 };
 
+// TV overlay team radio card: each engineer line is reported to the backend as it starts (after the chime:
+// delay_ms, then the voice for duration_ms) and as it ends; the backend passes it on to the overlay.
+const overlayRadio = (body) =>
+  fetch('http://localhost:8080/api/overlay/radio', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+
+const RADIO_URGENT = 85;          // backend/radio/calls.py URGENT: these calls cut into the line on air
+const RADIO_QUEUE_MAX = 3;
+const RADIO_QUEUE_TTL_MS = 12000;  // a call that waited longer is old news
+const RADIO_GAP_MS = 700;          // pause between two lines
+
 function useVoicePlayer() {
   const [isPlayingVoice, setIsPlayingVoice] = useState(false);
   const [currentVoiceClip, setCurrentVoiceClip] = useState(null);
@@ -854,9 +872,39 @@ function useVoicePlayer() {
   const audioRef = useRef(null);
   const activeSourcesRef = useRef([]);   // chime + voice nodes of the line now playing
   const playTokenRef = useRef(0);        // a newer line cancels one still loading
+  const radioLineRef = useRef(null);     // id of the line on the overlay's team radio card
+  const busyRef = useRef(false);         // a line is loading or on air
+  const queueRef = useRef([]);           // radio calls that arrived while a line was on air
+
+  const radioStart = (text, delayS = 0, durationS = 0, driver = '') => {
+    if (!text) return null;
+    const id = `${playTokenRef.current}-${Date.now()}`;
+    radioLineRef.current = id;
+    overlayRadio({ action: 'start', id, text, driver: driver || '', delay_ms: Math.round(delayS * 1000), duration_ms: Math.round(durationS * 1000) });
+    return id;
+  };
+  const radioEnd = (id) => {
+    if (!id || radioLineRef.current !== id) return;
+    radioLineRef.current = null;
+    overlayRadio({ action: 'end', id });
+  };
+
+  // A line has ended (or could not play): the radio is free, the next waiting call goes out after a short pause.
+  const lineDone = (token) => {
+    if (token !== playTokenRef.current) return;
+    setIsPlayingVoice(false);
+    busyRef.current = false;
+    const now = Date.now();
+    queueRef.current = queueRef.current.filter((q) => now - q.queuedAt < RADIO_QUEUE_TTL_MS);
+    if (!queueRef.current.length) return;
+    queueRef.current.sort((a, b) => (b.clip.priority || 50) - (a.clip.priority || 50) || a.queuedAt - b.queuedAt);
+    const next = queueRef.current.shift().clip;
+    busyRef.current = true;               // held for the pause, so nothing else starts in between
+    setTimeout(() => { if (token === playTokenRef.current) playVoiceClip(next); }, RADIO_GAP_MS);
+  };
 
   // Chime first, then the voice through the radio filter at VOICE_SPEED with the pitch kept.
-  const startWithRadioIntro = async (ctx, voiceBuffer, token) => {
+  const startWithRadioIntro = async (ctx, voiceBuffer, token, text, driver) => {
     const intro = await loadRadioIntro(ctx);
     if (token !== playTokenRef.current) return null;
     const nodes = [];
@@ -869,7 +917,8 @@ function useVoicePlayer() {
       nodes.push(chime);
       voiceDelayS = 0.02 + intro.duration + RADIO_INTRO_GAP_S;
     }
-    const url = bufferToWavUrl(trimSilence(ctx, voiceBuffer));
+    const trimmed = trimSilence(ctx, voiceBuffer);
+    const url = bufferToWavUrl(trimmed);
     const voice = new Audio(url);
     voice.preservesPitch = true;
     voice.defaultPlaybackRate = VOICE_SPEED;
@@ -877,11 +926,13 @@ function useVoicePlayer() {
     ctx.createMediaElementSource(voice).connect(createF1RadioFX(ctx, ctx.destination));
     let released = false;
     const release = () => { if (!released) { released = true; URL.revokeObjectURL(url); } };
+    const lineId = radioStart(text, voiceDelayS, trimmed.duration / VOICE_SPEED, driver);
     const finish = () => {
       release();
+      radioEnd(lineId);
       if (token !== playTokenRef.current) return;
-      setIsPlayingVoice(false);
       activeSourcesRef.current = [];
+      lineDone(token);
     };
     voice.onended = finish;
     voice.onerror = finish;
@@ -894,6 +945,7 @@ function useVoicePlayer() {
   };
 
   const stopVoiceClip = () => {
+    radioEnd(radioLineRef.current);
     playTokenRef.current += 1;
     for (const node of activeSourcesRef.current) {
       try { node.stop(); } catch (e) {}
@@ -903,6 +955,7 @@ function useVoicePlayer() {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
+    busyRef.current = false;
     setIsPlayingVoice(false);
   };
 
@@ -922,12 +975,19 @@ function useVoicePlayer() {
       badge: clip.badge || 'RADIO',
     });
     setIsPlayingVoice(true);
+    busyRef.current = true;
 
     // Engineer answers / setup advice are built from pre-baked lines; if none of the files exist
     // yet, show the text instead of falling back to an unrelated clip.
     // (every engineer_brain event carries `keys`: Q&A, setup advice, race brief, tyre report)
     if ((clip.keys || clip.type === 'qa_answer' || clip.type === 'setup_advice') && !(clip.segments && clip.segments.length)) {
-      setTimeout(() => setIsPlayingVoice(false), 2500);
+      // no voice file yet: the words still go to the dashboard and the TV overlay's team radio card
+      const readMs = Math.max(2500, ((clip.text || '').split(/\s+/).length / 3.6) * 1000);
+      const lineId = radioStart(clip.text, 0, readMs / 1000, clip.question);
+      setTimeout(() => {
+        radioEnd(lineId);
+        lineDone(token);
+      }, readMs);
       return;
     }
 
@@ -958,7 +1018,7 @@ function useVoicePlayer() {
           const stitchedBuffer = stitchAudioBuffers(ctx, decodedBuffers, 35);
           if (stitchedBuffer) {
             // radio chime, then the stitched line through the F1 radio bandpass & saturation FX
-            await startWithRadioIntro(ctx, stitchedBuffer, token);
+            await startWithRadioIntro(ctx, stitchedBuffer, token, clip.text, clip.question);
             return;
           }
         }
@@ -979,15 +1039,15 @@ function useVoicePlayer() {
           const arrayBuf = await res.arrayBuffer();
           const decoded = await ctx.decodeAudioData(arrayBuf);
           if (token !== playTokenRef.current) return;
-          await startWithRadioIntro(ctx, decoded, token);
+          await startWithRadioIntro(ctx, decoded, token, clip.text, clip.question);
           return;
         } else {
           // File not yet present on disk: display transcript and reset after 3s
-          setTimeout(() => setIsPlayingVoice(false), 3000);
+          setTimeout(() => lineDone(token), 3000);
           return;
         }
       } catch (e) {
-        setTimeout(() => setIsPlayingVoice(false), 3000);
+        setTimeout(() => lineDone(token), 3000);
         return;
       }
     }
@@ -997,18 +1057,38 @@ function useVoicePlayer() {
     audio.defaultPlaybackRate = VOICE_SPEED;
     audio.playbackRate = VOICE_SPEED;
     audioRef.current = audio;
+    const lineId = radioStart(clip.text, 0, 0, clip.question);   // no Web Audio: the overlay estimates the length
 
     audio.onended = () => {
-      setIsPlayingVoice(false);
+      radioEnd(lineId);
+      lineDone(token);
     };
 
     audio.onerror = () => {
-      setIsPlayingVoice(false);
+      radioEnd(lineId);
+      lineDone(token);
     };
 
     audio.play().catch(() => {
-      setIsPlayingVoice(false);
+      radioEnd(lineId);
+      lineDone(token);
     });
+  };
+
+  // An automatic radio call from the backend. While a line is on air, a routine call waits for it to finish (the
+  // newest of each situation, at most RADIO_QUEUE_MAX, each fresh for RADIO_QUEUE_TTL_MS); an urgent one (safety
+  // car, box, flags, penalties: priority >= RADIO_URGENT) cuts in, as on real team radio.
+  const radioCall = (clip) => {
+    if (!clip) return;
+    const urgent = (clip.priority || 0) >= RADIO_URGENT;
+    if (!busyRef.current || urgent) {
+      if (urgent) queueRef.current = queueRef.current.filter((q) => (q.clip.priority || 50) >= RADIO_URGENT);
+      playVoiceClip(clip);
+      return;
+    }
+    const key = clip.situation || clip.id;
+    queueRef.current = [...queueRef.current.filter((q) => (q.clip.situation || q.clip.id) !== key),
+      { clip, queuedAt: Date.now() }].slice(-RADIO_QUEUE_MAX);
   };
 
   return {
@@ -1019,6 +1099,7 @@ function useVoicePlayer() {
     setActiveVoiceTranscript,
     playVoiceClip,
     stopVoiceClip,
+    radioCall,
   };
 }
 
@@ -1118,6 +1199,7 @@ function Dashboard({ settings, setSettings, onExit }) {
     setActiveVoiceTranscript,
     playVoiceClip,
     stopVoiceClip,
+    radioCall,
   } = useVoicePlayer();
 
   // ---- TV overlay switch (state lives in the backend; see useTvOverlay)
@@ -1125,18 +1207,7 @@ function Dashboard({ settings, setSettings, onExit }) {
 
 
 
-  // Initial Radio Check on session start if TTS enabled
-  useEffect(() => {
-    if (settings.tts && settings.voice === 'redbull') {
-      const timer = setTimeout(() => {
-        if (!lastTriggeredVoiceIdRef.current) {
-          lastTriggeredVoiceIdRef.current = 'initial_auto_check';
-          playVoiceClip(manifestClips[0]);
-        }
-      }, 1500);
-      return () => clearTimeout(timer);
-    }
-  }, []);
+  // (no radio check on page load: the backend sends one when game data for a session starts arriving)
   const [connected, setConnected] = useState(false);
   const [selectedPlayerId, setSelectedPlayerId] = useState(null);
   const [selectedLapId, setSelectedLapId] = useState(null);
@@ -1197,7 +1268,7 @@ function Dashboard({ settings, setSettings, onExit }) {
           if (ev.event_id && ev.event_id !== lastTriggeredVoiceIdRef.current) {
             lastTriggeredVoiceIdRef.current = ev.event_id;
             if (autoRadioEnabled) {
-              playVoiceClip(ev);
+              radioCall(ev);
             } else {
               setActiveVoiceTranscript({
                 text: ev.text,

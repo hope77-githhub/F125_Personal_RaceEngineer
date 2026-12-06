@@ -11,6 +11,7 @@ from .car_status import PacketCarStatusData
 from .session_history import PacketSessionHistoryData
 from .motion import PacketMotionData
 from .car_telemetry2 import PacketCarTelemetry2Data
+from .event import PacketEventData
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 PACKET_TYPES = {
     0: PacketMotionData,
     1: PacketSessionData,
+    3: PacketEventData,      # safety car, red flag, collisions ... (the engineer radio)
     4: PacketParticipantsData,
     7: PacketCarStatusData,
 

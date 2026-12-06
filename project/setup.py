@@ -170,7 +170,7 @@ build_exe_options = {
         "uvicorn", "fastapi", "starlette", "pydantic", "pydantic_core", "anyio", "h11", "httptools",
         "websockets", "wsproto", "click",
         # the app (backend/ is on sys.path, as in run_app.py)
-        "telemetry", "state_mgmt", "circuit_data",
+        "telemetry", "state_mgmt", "circuit_data", "radio",
     ],
     "includes": ["app_paths", "overlay_manager", "backend.main"],
     "excludes": [

@@ -99,7 +99,7 @@ def ensure_udp_listener(port=20777, update_rate=60):
         return udp_listener
     if udp_listener:
         udp_listener.stop()
-    udp_listener = F1UDPListener(port=port, update_rate=update_rate)
+    udp_listener = F1UDPListener(port=port, update_rate=update_rate, on_raw=overlay_manager.forward)
     try:
         udp_listener.start()
     except OSError as e:
@@ -131,6 +131,15 @@ _last_game_packet_at = 0.0
 RADIO_HINT_AFTER_S, RADIO_HINT_EVERY_S = 15.0, 600.0
 
 
+RADIO_NEEDS_DATA_WITHIN_S = 3.0
+
+
+def game_data_live(now=None):
+    """The game has sent a packet in the last few seconds (live UDP, not the seeded snapshot)."""
+    now = time.time() if now is None else now
+    return _last_game_packet_at > 0 and now - _last_game_packet_at < RADIO_NEEDS_DATA_WITHIN_S
+
+
 def radio_off_hint(now=None):
     """The engineer radio is worked out and played by a LIVE dashboard (get_frontend_payload ->
     evaluate_voice_triggers -> the browser). Driving with only the TV overlay keeps the radio silent, so
@@ -155,13 +164,14 @@ def radio_off_hint(now=None):
 def on_udp_packet_received(data: bytes):
     """Callback function when UDP listener receives a packet."""
     global _last_raw_dump_time
-    overlay_manager.forward(data)
+    # (the TV overlay already has this packet: the listener's receive thread forwards it on arrival)
     packet_id, parsed_packet = parse_packet(data)
     if parsed_packet:
         overlay_manager.on_game_packet(live=True)   # TV overlay switch ON: starts the overlay on the first game packet
         radio_off_hint()
         state_manager.update(packet_id, parsed_packet)
-        latest_raw_packet_objs[f"packet_id_{packet_id}"] = parsed_packet
+        if packet_id != 3:      # events (button presses, speed traps ...) are not part of the recorded state
+            latest_raw_packet_objs[f"packet_id_{packet_id}"] = parsed_packet
 
         current_time = time.time()
         if _live_clients > 0 and current_time - _last_raw_dump_time > 0.2:  # record at 5Hz max, dashboard open
@@ -308,6 +318,38 @@ def test_voice_trigger_endpoint(clip_id: str):
 _active_replay_manager = None
 
 
+@app.get("/api/radio/catalog")
+def radio_catalog_endpoint():
+    """Every situation the engineer calls (backend/radio/situations), by topic, with an example call and whether
+    its lines have a baked voice file. The QA page lists and plays them."""
+    from radio import lines as radio_lines, situations as radio_situations, voices as radio_voices
+    titles = {m.FOLDER: m.TITLE for m in radio_lines.MODULES}
+    topics = []
+    for mod in radio_situations.MODULES:
+        sits = []
+        for sit in mod.SITUATIONS:
+            keys = [radio_lines.variants(k)[0] for k in sit.sample]
+            en, ko = radio_lines.join(keys)
+            sits.append({"id": sit.id, "title": sit.title, "ko": sit.ko, "when": sit.when, "priority": sit.priority,
+                         "badge": sit.badge, "sessions": list(sit.sessions),
+                         "sample": {"keys": keys, "text": en, "text_ko": ko,
+                                    "urls": [radio_voices.line_url(k) for k in keys],
+                                    "baked": all(radio_voices.is_baked(k) for k in keys)}})
+        own = [k for k, folder in radio_lines.FOLDER_OF.items() if folder == mod.TOPIC]
+        topics.append({"topic": mod.TOPIC, "title": titles.get(mod.TOPIC, mod.TOPIC), "situations": sits,
+                       "lines": len(own), "missing": sum(not radio_voices.is_baked(k) for k in own)})
+    return {"voice": radio_voices.DEFAULT, "voices": radio_voices.VOICES, "topics": topics,
+            "lines": len(radio_lines.TEXT), "missing": len(radio_voices.missing())}
+
+
+@app.post("/api/radio/test/{situation_id}")
+async def radio_test_endpoint(situation_id: str):
+    """Play an example call of a situation: a connected dashboard hears it like a real radio call."""
+    mgr = _active_replay_manager or state_manager
+    event = mgr.radio_sample_event(situation_id)
+    return {"status": "triggered" if event else "unknown situation", "event": event}
+
+
 class AskBody(BaseModel):
     text: str
 
@@ -319,7 +361,7 @@ class QaDemoBody(BaseModel):
 
 class QaUiBody(BaseModel):
     source: str = "demo"     # demo / live
-    key: str = ""            # all, tower, lap, onboard, halo, cards, flags, fastest
+    key: str = ""            # all, tower, lap, onboard, halo, cards, flags, fastest, radio, boxHide, gapCycle
     value: bool = True
     mode: str = ""           # auto / quali / race
     toast: str = ""
@@ -341,7 +383,7 @@ def qa_overlay_demo_endpoint(body: QaDemoBody):
 def qa_overlay_ui_endpoint(body: QaUiBody):
     """QA tab: switch one HUD on/off, the layout mode, or show a test toast on the chosen overlay."""
     source = "demo" if body.source == "demo" else "live"
-    if body.key in ("all", "tower", "lap", "onboard", "halo", "cards", "flags", "fastest"):
+    if body.key in ("all", "tower", "lap", "onboard", "halo", "cards", "flags", "fastest", "radio", "boxHide", "gapCycle"):
         action = {"set": body.key, "value": body.value}
     elif body.mode in ("auto", "quali", "race"):
         action = {"mode": body.mode}
@@ -397,6 +439,22 @@ async def overlay_start_endpoint(body: OverlayStartBody = OverlayStartBody()):
 @app.post("/api/overlay/stop")
 def overlay_stop_endpoint():
     return overlay_manager.set_enabled(False)
+
+
+class OverlayRadioBody(BaseModel):
+    action: str             # "start" | "end"
+    id: str = ""
+    text: str = ""
+    delay_ms: int = 0       # radio chime before the voice
+    duration_ms: int = 0    # length of the voice (0: unknown, the overlay estimates it from the words)
+    driver: str = ""        # the driver's words before it (a question to the engineer), shown in the team colour
+
+
+@app.post("/api/overlay/radio")
+def overlay_radio_endpoint(body: OverlayRadioBody):
+    """The web app plays the engineer's lines; it reports each line here as it starts and ends, and the TV overlay
+    shows its team radio card (player, team colour, number, logo, the words) for that time."""
+    return {"sent": overlay_manager.radio(body.action, body.id, body.text, body.delay_ms, body.duration_ms, body.driver)}
 
 
 class RecordingsBody(BaseModel):
@@ -595,8 +653,7 @@ async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: s
                                 if f_id is None or last_frames.get(pid) != f_id or line_idx == 0:
                                     last_frames[pid] = f_id
                                     fresh_this_frame.add(pid)
-                                    if pid != 16:
-                                        replay_manager.update(pid, Dict2Obj(pkt_dict))
+                                    replay_manager.update(pid, Dict2Obj(pkt_dict))
                                     if overlay_manager.forwarding:
                                         overlay_manager.forward(encode_packet(pid, pkt_dict))
                                         overlay_sent_at[pid] = time.time()
@@ -696,7 +753,9 @@ async def websocket_endpoint(websocket: WebSocket):
     _live_clients += 1
     try:
         while True:
-            payload = state_manager.get_frontend_payload(units=units)
+            # the engineer talks only about a session the game is sending now: not about the snapshot seeded at
+            # start-up (debug_payload.json), not after the game stopped sending, not while it is paused
+            payload = state_manager.get_frontend_payload(units=units, radio=game_data_live())
             await websocket.send_json(payload)
             await asyncio.sleep(1.0 / max(1, min(60, update_rate)))
     except WebSocketDisconnect:

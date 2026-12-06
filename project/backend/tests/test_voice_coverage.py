@@ -76,6 +76,13 @@ def test_race_brief_and_answer_lines():
     assert_covered(keys)
 
 
+def test_every_line_of_the_radio_catalogue_is_baked():
+    from radio import lines, voices
+    missing = voices.missing()
+    assert not missing, (f"{len(missing)} of {len(lines.TEXT)} radio lines have no voice file, e.g. {missing[:8]} "
+                         "(how to bake them: backend/radio/README.md)")
+
+
 def test_every_manifest_clip_the_triggers_emit_is_baked():
     clips = json.load(open(os.path.join(VOICE, "manifest.json"), encoding="utf-8"))["clips"]
     missing = [c["filename"] for c in clips if not os.path.exists(os.path.join(VOICE, "clips", c["filename"]))]

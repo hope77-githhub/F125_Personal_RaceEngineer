@@ -1,209 +1,42 @@
 """
 Race-engineer "brain": setup advice, lap debriefs, race radio and answers to driver questions.
 
-* SETUP_RULES implement docs/SETUP_GUIDE.md (keep both in sync).
-* Every spoken line is a pre-baked file (voice/setup/*, voice/qa/*); VOICE_LINES() lists them all
-  so the voice baker can generate exactly what the engine can say. Numbers are baked per value
-  (gap 0.2-9.9 s, tenths 1-30, laps 1-30 …) so answers are spoken as whole natural sentences.
+* The sentences live in backend/radio/lines (one module per topic). This module decides which of them answer a
+  question, debrief a lap, brief the race or report the tyres. SETUP_RULES implement docs/SETUP_GUIDE.md (keep
+  both in sync).
+* Every spoken line is a pre-baked file; VOICE_LINES() lists them all so the voice baker can generate exactly
+  what the engineer can say. Numbers are baked per value (gap 0.2-9.9 s, tenths 1-30, laps 1-30 ...) so answers
+  are spoken as whole natural sentences.
 * Answers return a list of line keys (played back to back) plus English / Korean display text.
 """
 import math
+import os
+import sys
 
-# ----------------------------------------------------------------------------- number words
-_ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
-         "nineteen"]
-_TENS = {2: "twenty", 3: "thirty", 4: "forty", 5: "fifty", 6: "sixty", 7: "seventy", 8: "eighty", 9: "ninety"}
+try:
+    from radio import lines as radio_lines, voices as radio_voices
+except ImportError:      # loaded by file path (the voice baker): backend/ is not on sys.path yet
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from radio import lines as radio_lines, voices as radio_voices
+from radio.lines import debrief as _debrief, qa as _qa, race as _race, setup as _setup
+from radio.words import (ONES as _ONES, ORDINALS as _ORDINALS, clamp as _clamp,  # noqa: F401 (used by callers)
+                         decimal_words as _decimal_words, int_words, secs_words as _secs_words, tenths_words,
+                         value_key)
 
-
-def int_words(n):
-    n = int(n)
-    if n < 20:
-        return _ONES[n]
-    t, o = divmod(n, 10)
-    return _TENS[t] if o == 0 else f"{_TENS[t]} {_ONES[o]}"
-
-
-def tenths_words(n):
-    """1 -> 'one tenth', 3 -> 'three tenths', 12 -> 'one point two seconds', 10 -> 'one second'."""
-    n = int(n)
-    if n < 10:
-        return "one tenth" if n == 1 else f"{_ONES[n]} tenths"
-    whole, frac = divmod(n, 10)
-    if frac == 0:
-        return "one second" if whole == 1 else f"{_ONES[whole]} seconds"
-    return f"{_ONES[whole]} point {_ONES[frac]} seconds"
-
-
-def value_key(v):
-    """Same key style as voice/phrases: 0.8 -> '0_8', 12 -> '12_0'."""
-    return str(round(float(v), 1)).replace(".", "_")
-
-
-# ----------------------------------------------------------------------------- spoken lines
-SETUP_TEXT = {
-    "setup_tyres_hot": ("Tyre temperatures are running high. Try dropping all four tyre pressures by zero point four psi.",
-                        "타이어 온도가 높습니다. 4바퀴 공기압을 0.4 psi씩 낮춰 보세요."),
-    "setup_tyres_cold": ("Tyres are running cold. Add zero point four psi to bring them into the window.",
-                         "타이어가 차갑습니다. 공기압을 0.4 psi 올려 작동 온도로 맞추세요."),
-    "setup_fronts_hot": ("The fronts are overheating. Drop the front pressures by zero point four psi and soften the front anti-roll bar by two.",
-                         "앞타이어가 과열됩니다. 앞 공기압 −0.4 psi, 프런트 안티롤바 −2를 권장합니다."),
-    "setup_rears_hot": ("The rears are overheating on exit. Drop the rear pressures by zero point four psi and take five percent off the on-throttle differential.",
-                        "탈출 때 뒤타이어가 과열됩니다. 뒤 공기압 −0.4 psi, On-throttle 디퍼렌셜 −5%를 권장합니다."),
-    "setup_front_limited": ("The car is front limited. Try two clicks more front wing, or soften the front anti-roll bar by two.",
-                            "앞타이어가 먼저 닳는 앞 제한 상태입니다. 프런트 윙 +2 또는 프런트 안티롤바 −2를 권장합니다."),
-    "setup_rear_limited": ("The rears are wearing faster than the fronts. Take five percent off the on-throttle differential and add one click of rear wing.",
-                           "뒤타이어가 더 빨리 닳습니다. On-throttle 디퍼렌셜 −5%, 리어 윙 +1을 권장합니다."),
-    "setup_balance_ok": ("The balance looks good. No setup change needed for now.",
-                         "밸런스가 좋습니다. 지금은 셋업을 바꿀 필요가 없습니다."),
-    # from the practice comparison with the fastest car (setup_analysis rules); "downforce": the voice
-    # cannot say "wing" clearly
-    "setup_understeer": ("The front is sliding wide in the medium speed corners. Add some front downforce and soften the front anti-roll bar.",
-                         "중속 코너에서 언더스티어가 납니다. 프런트 윙을 올리고 프런트 안티롤바를 부드럽게 하세요."),
-    "setup_oversteer": ("The rear is stepping out on us. Add a little rear downforce and soften the rear anti-roll bar.",
-                        "리어가 미끄러집니다. 리어 윙을 조금 올리고 리어 안티롤바를 부드럽게 하세요."),
-    "setup_traction": ("We are losing traction out of the slow corners. Take five percent off the on-throttle differential.",
-                       "저속 코너 탈출에서 트랙션이 부족합니다. On-throttle 디퍼렌셜을 5% 낮추세요."),
-    "setup_more_downforce": ("We are quick on the straights but slow through the fast corners. Add two clicks of downforce, front and rear.",
-                             "직선은 빠른데 고속 코너에서 느립니다. 앞뒤 윙을 2클릭씩 올리세요."),
-    "setup_less_downforce": ("We are losing time on the straights. Take two clicks of downforce off, front and rear.",
-                             "직선에서 시간을 잃고 있습니다. 앞뒤 윙을 2클릭씩 내리세요."),
-}
-
-QA_TEXT = {
-    "qa_say_again": ("Say again, I did not copy. Ask me about pace, tyres, the gap or the setup.",
-                     "잘 못 들었습니다. 페이스, 타이어, 갭, 셋업에 대해 물어봐 주세요."),
-    "qa_no_data": ("Give me one more lap of data and I will have an answer for you.",
-                   "한 랩만 더 데이터를 주시면 답해 드리겠습니다."),
-    "qa_not_race": ("That one is for the race. In this session, focus on your own laps.",
-                    "그건 레이스에서 의미 있는 질문입니다. 이번 세션은 본인 랩에 집중하세요."),
-    "qa_leading": ("You are leading the race. Keep this rhythm and manage the tyres to the flag.",
-                   "레이스를 리드하고 있습니다. 이 리듬을 유지하며 타이어를 관리하세요."),
-    "qa_no_car_ahead": ("There is no car ahead of you. You are leading.",
-                        "앞차가 없습니다. 선두입니다."),
-    "qa_win_unrealistic": ("Winning is not realistic from here. Focus on the car ahead, one place at a time.",
-                           "현재로선 우승이 어렵습니다. 한 계단씩, 앞차에 집중하세요."),
-    "qa_catch_never": ("At this rate we will not catch him before the flag. We need more pace.",
-                       "지금 페이스로는 체커 전까지 따라잡기 어렵습니다. 페이스가 더 필요합니다."),
-    "qa_sector_faster": ("You are faster than him in every sector.",
-                         "모든 섹터에서 앞차보다 빠릅니다."),
-    "qa_tip_overtake": ("Stay within one second at the detection point for overtake mode, and push on the exit of the last corner.",
-                   "감지 지점에서 1초 이내를 유지해 오버테이크 모드를 쓰고, 마지막 코너 탈출에 집중하세요."),
-    "qa_tip_older_tyres": ("He is on older tyres. Push now while he is struggling.",
-                           "앞차 타이어가 더 오래됐습니다. 지금 밀어붙이세요."),
-    "qa_lost_nothing": ("Last lap was your best lap. Keep doing exactly that.",
-                        "지난 랩이 베스트 랩입니다. 그대로 유지하세요."),
-    "qa_temps_ok": ("Tyre temperatures are in the window.",
-                    "타이어 온도는 적정 범위입니다."),
-    "qa_temps_fronts_hot": ("The fronts are running hot.", "앞타이어 온도가 높습니다."),
-    "qa_temps_rears_hot": ("The rears are running hot.", "뒤타이어 온도가 높습니다."),
-    "qa_temps_cold": ("The tyres are running cold.", "타이어가 차갑습니다."),
-    "qa_tyres_to_end": ("The tyres will make it to the end. No stop needed.",
-                        "타이어가 끝까지 버팁니다. 피트스톱이 필요 없습니다."),
-    "qa_box_now": ("Box this lap, box this lap. The tyres are done.",
-                   "이번 랩에 피트인하세요. 타이어가 다 됐습니다."),
-}
-
-
-def _numbered_lines():
-    """{key: (english, korean)} for every value-specific answer sentence."""
-    out = {}
-    for n in range(1, 31):
-        out[f"qa_need_tenths_{n}"] = (f"To win, you need to find {tenths_words(n)} a lap on the leader.",
-                                      f"우승하려면 선두보다 랩당 {n / 10:.1f}초 빨라야 합니다.")
-        out[f"qa_catch_laps_{n}"] = (("At this rate you will be on him next lap." if n == 1 else
-                                      f"At this rate you will catch him in {int_words(n)} laps."),
-                                     f"지금 페이스면 {n}랩 안에 따라잡습니다.")
-        out[f"qa_box_in_{n}"] = (("We are looking at boxing next lap." if n == 1 else
-                                  f"We are looking at boxing in {int_words(n)} laps."),
-                                 f"{n}랩 뒤 피트인을 예상합니다.")
-    for n in range(1, 21):
-        out[f"qa_closing_{n}"] = (f"You are closing by {tenths_words(n)} a lap.",
-                                  f"랩당 {n / 10:.1f}초씩 좁히고 있습니다.")
-        out[f"qa_pulling_{n}"] = (f"He is pulling away by {tenths_words(n)} a lap.",
-                                  f"앞차가 랩당 {n / 10:.1f}초씩 멀어지고 있습니다.")
-        for s in (1, 2, 3):
-            out[f"qa_lost_s{s}_{n}"] = (f"Last lap you lost {tenths_words(n)} in sector {_ONES[s]}.",
-                                        f"지난 랩 섹터 {s}에서 {n / 10:.1f}초 잃었습니다.")
-    for s in (1, 2, 3):
-        out[f"qa_sector_lose_{s}"] = (f"You are losing most time to him in sector {_ONES[s]}.",
-                                      f"앞차에게 섹터 {s}에서 가장 많이 잃고 있습니다.")
-    for n in range(5, 100, 5):
-        out[f"qa_tyre_wear_{n}"] = (f"Tyre wear is {int_words(n)} percent on the worst tyre.",
-                                    f"가장 많이 닳은 타이어 마모는 {n}%입니다.")
-    leader_values = [round(t / 10, 1) for t in range(2, 100)] + [float(v) for v in range(10, 41)]
-    for g in leader_values:
-        spoken = (int_words(int(g)) if g >= 10 else
-                  (f"{_ONES[int(g)]} point {_ONES[int(round(g * 10)) % 10]}" if round(g * 10) % 10 else _ONES[int(g)]))
-        out[f"gap_leader_{value_key(g)}"] = (f"Gap to the leader is {spoken} seconds.",
-                                             f"선두와의 갭은 {g:g}초입니다.")
-    return out
-
-
-NUMBERED_TEXT = _numbered_lines()
-
-
-def _decimal_words(v):
-    """2.1 -> 'two point one', 3.0 -> 'three', 0.4 -> 'zero point four' (v < 10)."""
-    whole, tenth = int(v), int(round(v * 10)) % 10
-    return f"{_ONES[whole]} point {_ONES[tenth]}" if tenth else _ONES[whole]
-
-
-# Race radio (voice/race/*): pre-race setup brief, tyre wear per lap, tyre strategy. Numbers sit in the middle
-# of each sentence: the engineer voice swallows a number at the very end.
-RACE_TEXT = {
-    "race_setup_hot": ("It is hot today. Take zero point four psi out of all four tyres and look after the rears in the first stint.",
-                       "덥습니다. 타이어 공기압을 4바퀴 모두 0.4 psi 낮추고, 첫 스틴트에서는 뒤타이어를 아끼세요."),
-    "race_setup_cool": ("It is cool today. Raise the tyre pressures by zero point four psi, and take care on the first laps.",
-                        "쌀쌀합니다. 타이어 공기압을 0.4 psi 올리고, 첫 몇 랩은 조심하세요."),
-    "race_setup_normal": ("Temperatures are normal today. Keep the tyre pressures as they are.",
-                          "오늘 온도는 보통입니다. 타이어 공기압은 그대로 두세요."),
-    # the engineer voice cannot say "wing" clearly: "downforce" instead
-    "race_setup_rain_risk": ("There is a chance of showers later in the race. A bit more downforce will help if they come.",
-                             "레이스 중 비가 올 가능성이 있습니다. 다운포스를 조금 올려 두면 비가 와도 대응하기 쉽습니다."),
-    "race_setup_rain_expected": ("We expect a wet race. Add downforce, about five clicks front and rear, and raise the ride height a little.",
-                                 "레이스 중 비가 예상됩니다. 앞뒤 윙을 5클릭 정도 올려 다운포스를 늘리고, 차고를 조금 높이세요."),
-    "race_setup_wet_inters": ("The track is wet. Start on the intermediates, and run extra downforce with a higher ride height.",
-                              "트랙이 젖어 있습니다. 인터미디어트로 시작하고, 다운포스를 올리고 차고를 높이세요."),
-    "race_setup_wet_full": ("It is raining hard. Start on the full wets, with maximum downforce and soft suspension.",
-                            "비가 많이 옵니다. 풀 웨트로 시작하고, 다운포스는 최대로, 서스펜션은 부드럽게 하세요."),
-    "race_strategy_manage": ("At this rate the tyres will not reach the pit window. Look after them now: smooth on the throttle and lift a little before the big stops.",
-                             "지금 마모 속도면 피트 윈도우까지 타이어가 못 버팁니다. 지금부터 관리하세요. 가속은 부드럽게, 큰 브레이킹 전에는 살짝 리프트하세요."),
-    "race_strategy_box_early": ("At this rate the tyres will not make the pit window. We will box early.",
-                                "지금 마모 속도면 피트 윈도우까지 타이어가 못 버팁니다. 일찍 피트인합니다."),
-    "race_strategy_rears": ("The rears are going first. Be gentle on the throttle out of the slow corners.",
-                            "뒤타이어가 먼저 닳고 있습니다. 저속 코너 탈출 때 가속을 부드럽게 하세요."),
-    "race_strategy_fronts": ("The fronts are going first. Take it easy on them through the long turns.",
-                             "앞타이어가 먼저 닳고 있습니다. 긴 코너에서는 앞타이어를 아끼세요."),
-}
-TRACK_TEMPS = range(10, 61)
-WEAR_RATES = [round(t / 10, 1) for t in range(3, 61)] + [7.0, 8.0, 9.0, 10.0]   # % per lap: 0.3 .. 6.0, then whole
+# ----------------------------------------------------------------------------- spoken lines (radio/lines)
+SETUP_TEXT = _setup.LINES
+QA_TEXT = _qa.FIXED
+NUMBERED_TEXT = _qa.NUMBERED
+RACE_TEXT = _race.LINES
+DEBRIEF_TEXT = _debrief.LINES
+TRACK_TEMPS, WEAR_RATES = _race.TRACK_TEMPS, _race.WEAR_RATES
+TURN_MAX, STINT_LAPS, OFF_BEST_TENTHS = _debrief.TURN_MAX, _debrief.STINT_LAPS, _debrief.OFF_BEST_TENTHS
 
 
 def _rate_key(rate):
     """Wear rate -> a baked race_tyre_rate_* value: tenths up to 6 %/lap, whole numbers 7 .. 10 above."""
     r = round(rate, 1)
     return value_key(_clamp(r, WEAR_RATES[0], 6.0) if r <= 6.0 else float(_clamp(int(round(r)), 7, 10)))
-for _n in TRACK_TEMPS:
-    RACE_TEXT[f"race_track_temp_{_n}"] = (f"Track temperature is {int_words(_n)} degrees.", f"트랙 온도는 {_n}도입니다.")
-for _r in WEAR_RATES:
-    RACE_TEXT[f"race_tyre_rate_{value_key(_r)}"] = (f"Tyre wear per lap is {_decimal_words(_r)} percent on this set.",
-                                                    f"타이어 마모는 랩당 {_r:g}%입니다.")
-
-
-# Lap debrief radio (voice/debrief/*): after a lap, how far off the best it was, in which sector and at which turn
-# the time went and why (lap_debrief.py), plus the practice timesheet position and stint length. Numbers sit early
-# in each sentence (the voice swallows a number at the very end).
-TURN_MAX = 30                    # official numbers go up to 27 (Jeddah); learned turn maps can have a few more
-_ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
-             "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
-             "eighteenth", "nineteenth", "twentieth", "twenty first", "twenty second"]
-STINT_LAPS = range(5, 41)
-OFF_BEST_TENTHS = list(range(1, 31)) + [40, 50, 60, 70, 80]   # 0.1 .. 3.0 s, then whole seconds up to 8 s
-
-
-def _secs_words(t):
-    return "one second" if t == 10 else f"{_decimal_words(t / 10)} seconds"
 
 
 def _tenths_key(seconds):
@@ -212,82 +45,20 @@ def _tenths_key(seconds):
     return _clamp(t, 1, 30) if t <= 30 else _clamp(int(round(seconds)) * 10, 40, 80)
 
 
-def _debrief_lines():
-    out = {
-        "lap_best": ("That is a new personal best. Good lap.", "개인 베스트 랩입니다. 좋습니다."),
-        "lap_matched": ("Right on your best pace, within a tenth.", "베스트 페이스와 0.1초 이내입니다."),
-        "loss_cause_late": ("You were late on the brakes there.", "그 코너에서 브레이킹이 늦었습니다."),
-        "loss_cause_early": ("You braked too early there.", "그 코너에서 브레이킹이 너무 일렀습니다."),
-        "loss_cause_apex": ("You were too slow through the middle of that corner.", "코너 중간 속도가 너무 낮았습니다."),
-        "loss_cause_exit": ("The exit was slow, get on the power earlier there.", "탈출이 느렸습니다. 가속을 더 일찍 시작하세요."),
-        "lap_invalid": ("That lap was deleted for track limits.", "트랙 리밋으로 랩 타임이 삭제됐습니다."),
-        "practice_stint_long": ("This set would last well over forty laps at this wear rate.",
-                                "이 마모 속도면 이 타이어는 40랩 넘게 버팁니다."),
-        "practice_stint_short": ("This set would not even last five laps at this wear rate.",
-                                 "이 마모 속도면 이 타이어는 5랩도 못 버팁니다."),
-    }
-    for n in range(1, TURN_MAX + 1):
-        out[f"loss_turn_{n}"] = (f"We lost the most time at turn {int_words(n)} on that lap.",
-                                 f"가장 많이 잃은 곳은 {n}번 코너입니다.")
-        out[f"quali_focus_{n}"] = (f"We keep losing time at turn {int_words(n)}, so focus on that one.",
-                                   f"{n}번 코너에서 계속 시간을 잃고 있습니다. 그 코너에 집중하세요.")
-    for s in (1, 2, 3):
-        out[f"loss_sector_{s}"] = (f"Sector {_ONES[s]} is where most of the time went.", f"섹터 {s}에서 가장 많이 잃었습니다.")
-    for t in OFF_BEST_TENTHS:
-        out[f"lap_off_best_{t}"] = (f"That lap was {_secs_words(t)} off your best.", f"베스트 랩보다 {t / 10:.1f}초 느렸습니다.")
-        out[f"gap_top_{t}"] = (f"That is {_secs_words(t)} off the top time.", f"1위 기록보다 {t / 10:.1f}초 느립니다.")
-    for n in range(1, len(_ORDINALS)):
-        out[f"practice_rank_{n}"] = ("You are the fastest so far." if n == 1 else f"You are {_ORDINALS[n]} fastest so far.",
-                                     f"현재 타임시트 {n}위입니다.")
-    for n in STINT_LAPS:
-        out[f"practice_stint_{n}"] = (f"This set would last about {int_words(n)} laps at this wear rate.",
-                                      f"이 마모 속도면 이 타이어는 약 {n}랩 버팁니다.")
-    return out
-
-
-DEBRIEF_TEXT = _debrief_lines()
-_DEBRIEF_PREFIXES = ("lap_", "loss_", "quali_focus_", "practice_", "gap_top_")
-
-
 def VOICE_LINES():
-    """{relative mp3 path under backend/data/voice: english text} — everything the brain can say."""
-    lines = {f"setup/{k}.mp3": v[0] for k, v in SETUP_TEXT.items()}
-    lines.update({f"qa/{k}.mp3": v[0] for k, v in QA_TEXT.items()})
-    lines.update({f"qa/{k}.mp3": v[0] for k, v in NUMBERED_TEXT.items()})
-    lines.update({f"race/{k}.mp3": v[0] for k, v in RACE_TEXT.items()})
-    lines.update({f"debrief/{k}.mp3": v[0] for k, v in DEBRIEF_TEXT.items()})
-    return lines
+    """{relative mp3 path under backend/data/voice: english text}: everything the engineer can say, except the
+    clips of manifest.json and the first gap / pace-drop phrases, which the voice baker lists itself."""
+    return radio_lines.voice_files()
 
 
 def line_url(key):
-    """Where a line key lives (new lines vs. already existing phrases/clips)."""
-    if key.startswith("race_"):
-        return f"/voice/race/{key}.mp3"
-    if key.startswith("setup_"):
-        return f"/voice/setup/{key}.mp3"
-    if key.startswith(_DEBRIEF_PREFIXES):
-        return f"/voice/debrief/{key}.mp3"
-    if key.startswith(("qa_", "gap_leader_")):
-        return f"/voice/qa/{key}.mp3"
-    if key.startswith(("gap_ahead_", "pace_drop_")):
-        return f"/voice/phrases/{key}.mp3"
-    return f"/voice/clips/{key}.mp3"
+    """Where a line's file is served from (/voice/<folder>/<key>.mp3)."""
+    return radio_voices.line_url(key)
 
 
 def line_text(key):
-    for table in (SETUP_TEXT, QA_TEXT, NUMBERED_TEXT, RACE_TEXT, DEBRIEF_TEXT):
-        if key in table:
-            return table[key]
-    # reused phrase files (voice/phrases) — same wording as StateManager.build_modular_stitched_event
-    try:
-        if key.startswith("gap_ahead_"):
-            g = float(key[len("gap_ahead_"):].replace("_", "."))
-            ot = g < 1.0  # 2026 rules: overtake mode (no DRS) within one second of the car ahead
-            return (f"Gap to car ahead is {g:g} seconds" + (", overtake mode available." if ot else "."),
-                    f"앞차와의 갭은 {g:g}초입니다." + (" 오버테이크 모드를 쓸 수 있습니다." if ot else ""))
-    except ValueError:
-        pass
-    return None
+    """(english, korean) of a line, or None."""
+    return radio_lines.text(key)
 
 
 # ----------------------------------------------------------------------------- setup rules
@@ -403,10 +174,6 @@ def detect_intent(text):
     return None
 
 
-def _clamp(n, lo, hi):
-    return max(lo, min(hi, n))
-
-
 def _answer(keys, intent, extra_en="", extra_ko="", details=None):
     texts = [line_text(k) or ("", "") for k in keys]
     en = " ".join(t[0] for t in texts if t[0]) + (f" {extra_en}" if extra_en else "")
@@ -467,7 +234,7 @@ def answer(intent, snap):
         if snap.get("position") == 1:
             keys.append("qa_no_car_ahead")
         elif snap.get("gap_ahead_s"):
-            keys.append(f"gap_ahead_{value_key(_clamp(snap['gap_ahead_s'], 0.2, 9.9))}")
+            keys.append(_gap_ahead_key(snap["gap_ahead_s"], snap))
         if snap.get("position", 1) > 1 and snap.get("gap_leader_s"):
             keys.append(_leader_key(snap["gap_leader_s"]))
         return _answer(keys or ["qa_no_data"], intent)
@@ -499,6 +266,12 @@ def answer(intent, snap):
     return _answer(["qa_say_again"], "unknown")
 
 
+def _gap_ahead_key(gap, snap):
+    """The gap sentence: within a second it also says what is available (overtake mode, or DRS before 2026)."""
+    g = _clamp(gap, 0.2, 9.9)
+    return f"gap_ahead_drs_{value_key(g)}" if snap.get("drs") and round(g, 1) < 1.0 else f"gap_ahead_{value_key(g)}"
+
+
 def _leader_key(g):
     g = _clamp(g, 0.2, 40.0)
     return f"gap_leader_{value_key(g if g < 10 else round(g))}"
@@ -508,7 +281,7 @@ def _catch_answer(snap, intent):
     gap = snap.get("gap_ahead_s")
     if not gap:
         return _answer(["qa_no_data"], intent)
-    keys = [f"gap_ahead_{value_key(_clamp(gap, 0.2, 9.9))}"]
+    keys = [_gap_ahead_key(gap, snap)]
     details = []
     closing = snap.get("closing_s_per_lap")  # + = we are closing
     rem = snap.get("laps_remaining")
@@ -536,7 +309,7 @@ def _catch_answer(snap, intent):
     if (snap.get("ahead_tyre_age") or 0) >= (snap.get("my_tyre_age") or 0) + 3:
         keys.append("qa_tip_older_tyres")
     elif gap < 2.0:
-        keys.append("qa_tip_overtake")
+        keys.append("qa_tip_drs" if snap.get("drs") else "qa_tip_overtake")     # pre-2026 rules: DRS
     return _answer(keys, intent, details=details)
 
 

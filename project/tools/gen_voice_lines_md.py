@@ -4,7 +4,9 @@ and when it is used. Generated from the sources so it never drifts:
 
   backend/data/voice/manifest.json       fixed radio clips
   backend/data/voice/modular_rules.json  "prefix + number + suffix" radio templates
-  backend/state_mgmt/engineer_brain.py   setup advice, lap debriefs, race radio and Q&A answers
+  backend/radio/lines/*.py               every sentence, by topic (english + korean)
+  backend/radio/situations/*.py          the situation calls: when each is made, its priority and an example
+  backend/state_mgmt/engineer_brain.py   which sentences answer a question, debrief a lap, brief the race
   backend/state_mgmt/manager.py          which clips the live triggers actually emit
 
 Run after changing any of them:  python tools/gen_voice_lines_md.py
@@ -21,6 +23,8 @@ VOICE = os.path.join(BACKEND, "data", "voice")
 OUT = os.path.join(ROOT, "docs", "ENGINEER_VOICE_LINES.md")
 sys.path.insert(0, BACKEND)
 from state_mgmt import engineer_brain as brain  # noqa: E402
+from radio import lines as radio_lines, situations as radio_situations  # noqa: E402
+from radio.calls import COLOUR, CRITICAL, IMPORTANT, NORMAL, URGENT  # noqa: E402
 
 
 def cell(s):
@@ -43,7 +47,8 @@ w = L.append
 w("# 엔지니어 무전 문구 목록")
 w("")
 w("> 이 문서는 `python tools/gen_voice_lines_md.py`로 자동 생성됩니다. 문구를 고칠 때는 아래 원본을 고친 뒤 다시 생성하세요.")
-w("> 원본: `backend/data/voice/manifest.json` · `modular_rules.json` · `backend/state_mgmt/engineer_brain.py` · `manager.py`")
+w("> 원본: `backend/radio/lines/` · `backend/radio/situations/` · `backend/data/voice/manifest.json` · `modular_rules.json` · "
+  "`backend/state_mgmt/engineer_brain.py` · `manager.py`")
 w("")
 w("음성은 모두 미리 만들어 둔 mp3입니다(실시간 TTS 아님). 현재 음성은 Red Bull 엔지니어 한 명뿐입니다.")
 w("")
@@ -51,18 +56,25 @@ w("")
 # ------------------------------------------------------------------ 1. when
 w("## 1. 언제 무엇을 말하나")
 w("")
-w("무전과 무전 사이는 최소 6초 간격입니다. 같은 조건은 한 번만 말합니다(조건마다 랩당/세션당). "
+w("무전과 무전 사이는 최소 6초이고, 앞 무전이 끝난 뒤 1초는 기다립니다. 같은 조건은 한 번만 말합니다(조건마다 랩당/스틴트당/세션당). "
   "타임 트라이얼은 퀄리파잉과 같은 무전을 씁니다.")
 w("")
+w("무전은 두 갈래입니다. **상황 콜**(8장)은 레이스 중 벌어지는 일에 반응합니다: 출발, 순위 변동, 앞·뒤차 갭, 피트, 세이프티카·깃발, "
+  "페널티, 차량 상태, 날씨, 남은 랩, 피니시, 퀄리파잉 컷. **분석 무전**(아래 표)은 랩을 마친 뒤 데이터를 분석해 말합니다: "
+  "랩 디브리프, 셋업 조언, 타이어 마모·전략. 급한 상황 콜(세이프티카, 피트인, 깃발, 페널티)은 말하던 무전을 끊고 나가고, "
+  "나머지는 중요한 순서대로 차례를 기다립니다. 구조와 규칙은 `backend/radio/README.md`.")
+w("")
 if plans:
-    w("| 세션 | 켜지는 무전 |")
-    w("|---|---|")
+    w("| 세션 | 분석 무전 | 상황 콜 (8장) |")
+    w("|---|---|---|")
+    topic_title = {m.FOLDER: m.TITLE for m in radio_lines.MODULES}
     names = {"lap_debrief": "랩 디브리프(잃은 시간·섹터·코너·원인)", "setup": "셋업 조언", "stint": "롱런 타이어 수명",
-             "tyre_deg": "타이어 마모", "race_pace": "랩 페이스(급락 피트 콜·시간 잃은 코너)", "box": "피트 창/피트인",
+             "tyre_deg": "타이어 마모", "race_pace": "느려진 랩(시간 잃은 코너, 닳은 타이어면 피트인 콜)", "box": "피트 창/피트인",
              "gap": "앞차 갭", "race_brief": "레이스 전 셋업 브리핑", "tyre_report": "랩당 타이어 마모·전략"}
     for sess, body in plans.items():
         keys = re.findall(r'"(\w+)"', body)
-        w(f"| {sess} | {', '.join(names.get(k, k) for k in keys)} |")
+        topics = [topic_title[m.TOPIC] for m in radio_situations.MODULES if any(sess in sit.sessions for sit in m.SITUATIONS)]
+        w(f"| {sess} | {', '.join(names.get(k, k) for k in keys)} | {', '.join(topics)} |")
     w("")
 w("| 무전 | 나오는 조건 |")
 w("|---|---|")
@@ -79,18 +91,20 @@ w("| 시간 잃은 코너 찾기 | 두 랩의 거리별 시간 차이를 코너�
   "중간까지, 킹크는 앞 코너에 포함). 0.1초 이상 잃은 코너만 이름을 말함. 원인: 브레이킹 지점 8 m 이상 늦음/이름, "
   "아니면 코너 최저 속도 4 km/h 이상 낮음, 아니면 탈출 속도 4 km/h 이상 낮음. 공식 코너 정의가 있는 24개 서킷은 공식 턴 번호, "
   "리버스 3개·마드리드는 오버레이 TURN 표시와 같은 학습 코너 맵(없으면 첫 깨끗한 랩의 스티어링으로 학습)을 씀 |")
-w("| 랩 페이스 (레이스) | 직전 랩 대비 +1.0~3.0초 → 피트인 콜(3초 이상은 스핀·사고로 보고 말하지 않음), +0.45~1.0초 → 시간 잃은 코너와 원인"
-  "(0.15초 이상일 때, 없으면 페이스 저하 무전), −0.2~−1.0초 → 페이스 개선. SC/VSC·피트 랩은 제외 |")
-w("| 타이어 마모 | 랩당 마모율 5% 이상 / 10% 이상, 장착 컴파운드별 문장(소프트·미디엄·하드·인터·풀 웨트) |")
-w("| 피트 창 / 피트인 | 가장 많이 닳은 타이어 마모 38% 이상 → 피트 창, 45% 이상 → Box this lap |")
-w("| 앞차 갭 | 랩당 1회, 출발선 뒤 150~600 m 구간, 앞차와 10초 이내 |")
+w("| 느려진 랩 (레이스) | 다음 랩 첫 1500 m 안에서, 3랩에 한 번까지. 직전 랩 대비 +1.0~3.0초: 타이어가 35% 이상 닳았으면 피트인 콜, "
+  "아니면 시간 잃은 코너와 원인(없으면 '리셋하라'). 3초 이상은 스핀·사고로 보고 말하지 않음. +0.45~1.0초 → 시간 잃은 코너와 원인"
+  "(0.15초 이상 잃은 코너가 있을 때만, 없으면 말하지 않음). 마지막 랩에는 말하지 않음. 빨라진 랩은 8장 '레이스 페이스'. SC/VSC·피트 랩은 제외 |")
+w("| 타이어 마모 | 랩당 마모율 5% 이상 / 10% 이상, 장착 컴파운드별 문장(소프트·미디엄·하드·인터·풀 웨트). "
+  "스틴트당 각각 1회, 그 세트로 2랩을 마친 뒤부터. 레이스 마지막 랩에는 말하지 않음 |")
+w("| 피트 콜 · 갭 | 8장 '피트 전략·피트스톱', '갭·배틀' |")
 w("| 셋업 조언 (프랙티스) | 2랩 이후, 150~3000 m 구간(디브리프 다음), 랩당 최대 1회. 타이어 온도·마모 규칙 먼저, "
   "그다음 가장 빠른 차와의 비교(다운포스·밸런스·트랙션, 4장). 같은 조언은 4랩에 한 번 |")
 w("| 롱런 타이어 수명 (프랙티스) | 같은 세트로 3랩 이상, 3랩마다 1회: 랩당 마모율 + 이 마모율이면 몇 랩 버티는지(45%까지, "
   "5~40랩, 그 밖은 '40랩 넘게' / '5랩도 못 버팀') |")
 w("| 레이스 전 셋업 브리핑 | 레이스 세션, 라디오 체크 다음, 출발 전(1랩·랩 타이머 0)에 1회. 트랙 온도·날씨·강수 확률 (6장) |")
-w("| 랩당 타이어 마모·전략 | 레이스, 랩마다 출발선 뒤 700~1500 m에서 1회. 이 세트의 랩당 마모율, "
-  "피트 윈도우 전에 45%에 닿을 것 같으면 전략 무전을 덧붙임(3랩에 한 번) (6장) |")
+w("| 랩당 타이어 마모·전략 | 레이스, 출발선 뒤 700~1500 m. 이 세트의 랩당 마모율을 스틴트 3랩마다(3·6·9랩째) 말하고, "
+  "피트 윈도우 전에 45%에 닿을 것 같으면 그 랩에 바로 전략 무전을 덧붙임(3랩에 한 번). 세이프티카 중, 마지막 랩, "
+  "같은 랩에 타이어 마모 무전이 이미 나왔을 때는 말하지 않음 (6장) |")
 w("| 질문 답변 | 대시보드 '엔지니어에게 질문'에서 물어볼 때 |")
 w("")
 
@@ -255,17 +269,73 @@ for pat, items in deb_groups.items():
     w(f"| `{pat}` | {len(items)} | {first[0]} ~ {last[0]} | {cell(first[1][0] + ' … ' + last[1][0])} | {cell(first[1][1] + ' … ' + last[1][1])} |")
 w("")
 
-# ------------------------------------------------------------------ 8. files
-w("## 8. 파일 위치")
+# ------------------------------------------------------------------ 8. situation calls (backend/radio)
+BAND = [(CRITICAL, "최우선"), (URGENT, "긴급"), (IMPORTANT, "중요"), (NORMAL, "보통"), (COLOUR, "분위기")]
+SESSION_KO = {"practice": "P", "qualifying": "Q", "race": "R"}
+line_modules = {m.FOLDER: m for m in radio_lines.MODULES}
+n_sit = len(radio_situations.SITUATIONS)
+n_new = sum(len(line_modules[m.TOPIC].LINES) for m in radio_situations.MODULES)
+w(f"## 8. 상황 콜 ({n_sit}개 상황, 문장 {n_new}개)")
+w("")
+w("레이스 중 벌어지는 일에 반응하는 무전입니다. 감지 코드는 `backend/radio/situations/<주제>.py`, 문장은 "
+  "`backend/radio/lines/<주제>.py`, 음성 파일은 `backend/data/voice/<주제>/`에 있습니다. "
+  "우선순위 **최우선·긴급**은 말하던 무전을 끊고 나가고, **중요**는 분석 무전보다 먼저, **보통·분위기**는 다른 할 말이 없을 때 나갑니다. "
+  "긴급 미만은 직선(스로틀 90% 이상, 핸들 중립)에서 시작하고, 유효 시간 안에 차례가 오지 않으면 버립니다. "
+  "`_v1`·`_v2`로 끝나는 문장은 같은 무전의 다른 표현으로, 돌아가며 씁니다.")
+w("")
+for mod in radio_situations.MODULES:
+    lm = line_modules[mod.TOPIC]
+    w(f"### 8-{radio_situations.MODULES.index(mod) + 1}. {lm.TITLE} (`{mod.TOPIC}`)")
+    w("")
+    w("| 상황 | 우선순위 | 세션 | 나오는 조건 | 예시 |")
+    w("|---|---|---|---|---|")
+    for sit in mod.SITUATIONS:
+        band = next(name for value, name in BAND if sit.priority >= value)
+        example = radio_lines.join([radio_lines.variants(k)[0] for k in sit.sample])[0]
+        w(f"| {cell(sit.ko)} (`{sit.id}`) | {band} | {' '.join(SESSION_KO[x] for x in sit.sessions)} | {cell(sit.when)} | {cell(example)} |")
+    w("")
+    fixed = {k: v for k, v in lm.LINES.items() if not re.search(r"\d$", k)}
+    groups = OrderedDict()
+    for k, v in lm.LINES.items():
+        m = re.match(r"(.+?)_?(\d+(?:_\d+)?)$", k)
+        if m and k not in fixed:
+            groups.setdefault(re.sub(r"(\d+(?:_\d+)?)$", "{n}", k), []).append((m.group(2), v))
+    for pat in [p for p, items in groups.items() if len(items) < 4]:      # variants and tiny sets: list them
+        for num, v in groups.pop(pat):
+            fixed[pat.replace("{n}", num)] = v
+    w("| key | 영어 | 한국어 |")
+    w("|---|---|---|")
+    for k in lm.LINES:
+        if k in fixed:
+            w(f"| `{k}` | {cell(fixed[k][0])} | {cell(fixed[k][1])} |")
+    w("")
+    if groups:
+        w("| 패턴 | 개수 | 값 범위 | 예시 (영어) | 예시 (한국어) |")
+        w("|---|---|---|---|---|")
+        for pat, items in groups.items():
+            first, last = items[0], items[-1]
+            rng = first[0].replace("_", ".") + f" ~ {last[0].replace('_', '.')}"
+            w(f"| `{pat}` | {len(items)} | {rng} | {cell(first[1][0] + ' … ' + last[1][0])} | {cell(first[1][1] + ' … ' + last[1][1])} |")
+        w("")
+
+# ------------------------------------------------------------------ 9. files
+w("## 9. 파일 위치")
 w("")
 w("| 폴더 | 파일 수 | 내용 |")
 w("|---|---|---|")
 for folder, desc in [("clips", "2장 고정 무전"), ("phrases", "3장 값별 문장"), ("segments", "3장 이어 붙이기용 조각 (하위 폴더)"),
                      ("setup", "4장 셋업 조언"), ("qa", "5장 질문 답변"), ("race", "6장 레이스 무전"),
                      ("debrief", "7장 랩 디브리프 무전"),
+                     *[(m.TOPIC, f"8장 {line_modules[m.TOPIC].TITLE}") for m in radio_situations.MODULES],
                      ("reference", "음성 학습용 원본 목소리")]:
     w(f"| `backend/data/voice/{folder}/` | {count_mp3(folder)} | {desc} |")
 w("")
+from radio import voices as radio_voices  # noqa: E402
+not_baked = radio_voices.missing()
+if not_baked:
+    w(f"> 음성 파일이 아직 없는 문장 {len(not_baked)}개: 자막과 TV 오버레이 카드로만 나갑니다. "
+      "굽는 방법은 `backend/radio/README.md`. 예: " + ", ".join(f"`{k}`" for k in not_baked[:8]) + (" …" if len(not_baked) > 8 else ""))
+    w("")
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 with open(OUT, "w", encoding="utf-8", newline="\n") as f:
