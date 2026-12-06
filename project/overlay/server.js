@@ -32,14 +32,15 @@ const RECORD = process.argv.includes('--record'); // samples the player's data t
 const MAX_CARS = 24;
 const HEADER = 29;
 const MAX_BODY = 2048;
-const UI_KEYS = ['all', 'tower', 'lap', 'onboard', 'halo', 'cards', 'flags', 'fastest', 'edit'];
+const UI_KEYS = ['all', 'tower', 'lap', 'onboard', 'halo', 'cards', 'flags', 'fastest', 'edit', 'boxHide', 'radio', 'gapCycle'];
+const OFFSET_HUDS = ['tower', 'onboard', 'lap', 'cards', 'flags', 'fastest', 'radio'];   // HUDs moved by --dx / --dy
 const HALO_FILE = path.join(__dirname, 'halo-layouts.json');
 const HUD_SCALE_FILE = path.join(__dirname, 'hud-scales.json');
 const HUD_OFFSET_FILE = path.join(__dirname, 'hud-offsets.json');
 const hudOffsets = {};   // offset of each HUD in % of the screen: { tower: { dx, dy } }
 try {
   const saved = JSON.parse(fs.readFileSync(HUD_OFFSET_FILE, 'utf8'));
-  for (const key of ['tower', 'onboard', 'lap', 'cards', 'flags', 'fastest']) {
+  for (const key of OFFSET_HUDS) {
     const o = saved[key];
     if (o && Number.isFinite(o.dx) && Number.isFinite(o.dy)) hudOffsets[key] = { dx: o.dx, dy: o.dy };
   }
@@ -49,7 +50,7 @@ try {
   const saved = JSON.parse(fs.readFileSync(HALO_FILE, 'utf8'));
   if (saved && typeof saved === 'object' && saved.default) haloLayouts = saved;
 } catch (_) { /* first run */ }
-const hudScales = { tower: 1, onboard: 1, halo: 1, lap: 1, cards: 1, flags: 1, fastest: 1 };
+const hudScales = { tower: 1, onboard: 1, halo: 1, lap: 1, cards: 1, flags: 1, fastest: 1, radio: 1 };
 try {
   const saved = JSON.parse(fs.readFileSync(HUD_SCALE_FILE, 'utf8'));
   for (const key of Object.keys(hudScales)) {
@@ -81,12 +82,17 @@ const state = {
   numActive: 0,
   dbg: { counts: {}, sizes: {}, parsed: {} },   // diagnostics: how many packets of each id arrived
   ui: { all: true, tower: true, lap: true, onboard: false, halo: false, flags: true, fastest: true,
-    mode: 'auto', cards: true, edit: false, toast: '', toastUntil: 0, autofit: 0 },
+    mode: 'auto', cards: true, edit: false, toast: '', toastUntil: 0, autofit: 0,
+    boxHide: true,   // F1 AI Race Engineer: hide the overlay while the player is in the box (see playerInBox)
+    radio: true,     // F1 AI Race Engineer: team radio card while the engineer talks (see updateRadio)
+    gapCycle: true },   // F1 AI Race Engineer: race tower gap alternates interval / leader every 5 s
   turn: turns.state,
   haloLayouts,
   hudScales,
   hudOffsets,
   visible: false,   // game data has arrived (the HUD stays on screen even while the game is paused)
+  playerInBox: false,   // F1 AI Race Engineer: the player's car is in the garage or the pit lane (lap data)
+  radio: null,      // F1 AI Race Engineer: team radio card { id, text (engineer), driver, speakFrom, speakUntil, hideAt }
   paused: false,    // no packets for more than 3 s: data frozen
   best: { lap: 0, s1: 0, s2: 0, s3: 0 },
   car: { speed: 0, gear: 0, rpm: 0, maxRpm: 13000, throttle: 0, brake: 0, drs: 0,
@@ -99,6 +105,7 @@ const state = {
     team: 255, color: '', num: 0, ai: 1,
     lastLap: 0, curLap: 0, bestLap: 0, bestFromHistory: false, lastSectors: [0, 0, 0], completedLapNum: 0,
     gapFront: 0, gapLeader: 0,
+    totalDist: 0,   // F1 AI Race Engineer: metres driven in the session (lapped cars: "+1 LAP" in the tower)
     lap: 0, pit: 0, sector: 0, s1: 0, s2: 0, bs1: 0, bs2: 0, bs3: 0,
     status: 0, result: 0, invalid: 0, penalties: 0,
     tyre: 0, tyreAge: 0,
@@ -162,6 +169,7 @@ function parseLapData(buf) { // id 2
     c.s2 = msPlusMin(buf, o + 11);
     c.gapFront = msPlusMin(buf, o + 14);
     c.gapLeader = msPlusMin(buf, o + 17);
+    c.totalDist = buf.readFloatLE(o + 24);
     c.pos = buf.readUInt8(o + 32);
     c.lap = lapNum;
     c.pit = buf.readUInt8(o + 34);
@@ -170,6 +178,9 @@ function parseLapData(buf) { // id 2
     c.penalties = buf.readUInt8(o + 38);
     c.status = buf.readUInt8(o + 44);
     c.result = buf.readUInt8(o + 45);
+    // F1 AI Race Engineer: driver status 0 = in the garage (practice / qualifying menus), pit status 1 = pit lane,
+    // 2 = in the pit box. The game sends 0 / 1 for the whole time the car sits in the garage.
+    if (i === state.player) state.playerInBox = c.status === 0 || c.pit > 0;
     if (i === state.viewCar) {
       state.car.lapDistance = buf.readFloatLE(o + 20);
       state.car.lapNum = c.lap;
@@ -466,10 +477,25 @@ function startDemo() {
       c.bl3 = c.bestLap ? c.bestLap - c.bl1 - c.bl2 : 0;
     });
   }
-  let t = 0, fastestCycle = -1;
+  let t = 0, fastestCycle = -1, demoLapped = false;
+  // F1 AI Race Engineer: a team radio line every 20 s, as the web app sends them while it plays the engineer
+  const DEMO_RADIO = [
+    { text: 'That lap was zero point four seconds off your best. We lost the most time at turn seven on that lap. You were late on the brakes there.' },
+    { driver: 'Can I catch the car ahead?', text: 'Gap to car ahead is 0.8 seconds, overtake mode available.' },
+    { text: 'At this rate the tyres will not reach the pit window. Look after them now: smooth on the throttle and lift a little before the big stops.' },
+    { driver: 'How are the tyres?', text: 'Tyre wear is ten percent on the worst tyre.' },
+  ];
+  const demoRadio = { next: 3, n: 0 };
   setInterval(() => {
     const dt = 0.05; t += dt;
     names.forEach((_, i) => { dist[i] += (base[i] + Math.sin(t / 3 + i) * 3) * dt; });
+    // F1 AI Race Engineer: the last car of the race demo is a backmarker, the second last is about to be lapped
+    if (!QUALI && !demoLapped) {
+      demoLapped = true;
+      state.trackLength = LAP;
+      dist[names.length - 1] -= LAP * 1.2;
+      dist[names.length - 2] -= LAP * 0.995;
+    }
     if (QUALI) state.sessionTimeLeft = Math.max(0, 720 - Math.floor(t));
     const order = names.map((_, i) => i).sort((a, b) => dist[b] - dist[a]);
     order.forEach((idx, p) => {
@@ -478,6 +504,7 @@ function startDemo() {
       const v = base[idx];
       c.gapFront = p === 0 ? 0 : Math.round(((dist[order[p - 1]] - dist[idx]) / v) * 1000);
       c.gapLeader = p === 0 ? 0 : Math.round(((dist[order[0]] - dist[idx]) / v) * 1000);
+      c.totalDist = dist[idx];
       const demoLap = Math.max(1, Math.floor(dist[idx] / LAP) + 1);
       if ((!QUALI || PRACTICE) && demoLap > c.lap && c.lap > 0) {   // a closed lap (race and practice lap card)
         c.lastSectors = [c.s1, c.s2, 91234 + idx * 137 - c.s1 - c.s2];
@@ -500,7 +527,7 @@ function startDemo() {
       // in quali the position comes from the best time; everyone "in the pits"
       const byBest = names.map((_, i) => i).sort((a, b) => (state.cars[a].bestLap || 1e9) - (state.cars[b].bestLap || 1e9));
       byBest.forEach((idx, p) => { state.cars[idx].pos = p + 1; state.cars[idx].pit = 0;
-        state.cars[idx].status = Math.floor(t / 12 + idx / 3) % 3 === 0 ? 0 : 1; });
+        state.cars[idx].status = idx !== state.player && Math.floor(t / 12 + idx / 3) % 3 === 0 ? 0 : 1; });   // the player stays out
     }
     const k = (Math.sin(t / 2.2) + 1) / 2;
     const car = state.car;
@@ -540,6 +567,11 @@ function startDemo() {
     const demoLaps = state.cars.slice(0, names.length).map(c => c.bestLap).filter(Boolean);
     state.best = { lap: demoLaps.length ? Math.min(...demoLaps) : 0,
       s1: 27500, s2: 29500, s3: 31000 };
+    if (t >= demoRadio.next) {
+      demoRadio.n += 1;
+      updateRadio({ action: 'start', id: 'demo' + demoRadio.n, ...DEMO_RADIO[(demoRadio.n - 1) % DEMO_RADIO.length], delayMs: 600 });
+      demoRadio.next = t + 20;
+    }
     state.lastPacketAt = Date.now();
   }, 50);
 }
@@ -576,6 +608,41 @@ function updateUi(action) {
   return true;
 }
 
+// F1 AI Race Engineer: team radio card. The web app plays the engineer's lines; it sends 'start' as a line
+// begins (the radio chime plays first: delayMs until the voice, durationMs of the voice) and 'end' when it stops.
+// The card shows the words as they are spoken and stays RADIO_LINGER_MS after the line; a line whose 'end'
+// never comes (browser closed) clears itself.
+const RADIO_LINGER_MS = 2500;
+const RADIO_MS_PER_WORD = 380;   // when the length of the voice is not known
+function numberIn(v, lo, hi) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : 0;
+}
+function updateRadio(action) {
+  if (!action || typeof action !== 'object') return false;
+  const id = String(action.id || '').slice(0, 80);
+  const now = Date.now();
+  if (action.action === 'start') {
+    const text = String(action.text || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (!text) return false;
+    const speakFrom = now + numberIn(action.delayMs, 0, 5000);
+    const duration = numberIn(action.durationMs, 0, 30000) || text.split(' ').length * RADIO_MS_PER_WORD;
+    const driver = String(action.driver || '').replace(/\s+/g, ' ').trim().slice(0, 160);   // the driver's words, if any
+    state.radio = { id, text, driver, shownAt: now, speakFrom, speakUntil: speakFrom + duration,
+      hideAt: speakFrom + duration + RADIO_LINGER_MS };
+    return true;
+  }
+  if (action.action === 'end') {
+    const r = state.radio;
+    if (r && r.id === id) {   // an 'end' for an older line (replaced by a newer one) is ignored
+      r.speakUntil = Math.min(r.speakUntil, now);
+      r.hideAt = Math.min(r.hideAt, now + RADIO_LINGER_MS);
+    }
+    return true;
+  }
+  return false;
+}
+
 function updateHaloLayout(action) {
   if (!action || typeof action !== 'object') return false;
   const team = action.team === 'default' ? 'default'
@@ -605,7 +672,7 @@ function updateHudScale(action) {
 }
 
 function updateHudOffset(action) {
-  if (!action || !['tower', 'onboard', 'lap', 'cards', 'flags', 'fastest'].includes(action.component)) return false;
+  if (!action || !OFFSET_HUDS.includes(action.component)) return false;
   if (action.reset === true) delete hudOffsets[action.component];
   else {
     const dx = Number(action.dx), dy = Number(action.dy);
@@ -616,12 +683,14 @@ function updateHudOffset(action) {
   return true;
 }
 
+const HIDE_AFTER_MS = 3000;   // the game sends 60 packets a second while driving: 3 s of none means it stopped
 function refreshLink() {
   const idle = Date.now() - state.lastPacketAt;
   state.connected = idle < 3000;
   state.paused = state.lastPacketAt > 0 && idle >= 3000;
-  // stays visible (frozen) for up to 15 min without packets: a long pause does not hide the HUD
-  state.visible = state.lastPacketAt > 0 && idle < 15 * 60 * 1000;
+  // F1 AI Race Engineer: the HUD shows only while the game sends data. After HIDE_AFTER_MS without a packet (game
+  // closed, menus, a pause in which the game stops sending) it steps aside, and comes back with the next packet.
+  state.visible = state.lastPacketAt > 0 && idle < HIDE_AFTER_MS;
   const delta = state.safetyDelta;
   delta.available = (state.safetyCar === 1 || state.safetyCar === 2)
     && Date.now() - delta.updatedAt < 1000 && Date.now() - delta.lastNonZeroAt < 1000;
@@ -641,7 +710,8 @@ function openControlPanel(url) {
 
 const server = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
-  if (req.method === 'POST' && (url === '/api/ui' || url === '/api/halo-layout' || url === '/api/scale' || url === '/api/offset')) {
+  if (req.method === 'POST' && (url === '/api/ui' || url === '/api/halo-layout' || url === '/api/scale' || url === '/api/offset'
+      || url === '/api/radio')) {
     let body = '';
     req.on('data', chunk => {
       body += chunk;
@@ -651,10 +721,11 @@ const server = http.createServer((req, res) => {
       let action;
       try { action = JSON.parse(body); } catch (_) {}
       const ok = url === '/api/ui' ? updateUi(action)
+        : url === '/api/radio' ? updateRadio(action)
         : url === '/api/halo-layout' ? updateHaloLayout(action)
         : url === '/api/offset' ? updateHudOffset(action) : updateHudScale(action);
       res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(ok ? (url === '/api/ui' ? state.ui
+      res.end(JSON.stringify(ok ? (url === '/api/ui' ? state.ui : url === '/api/radio' ? { radio: state.radio }
         : url === '/api/halo-layout' ? state.haloLayouts
         : url === '/api/offset' ? state.hudOffsets : state.hudScales) : { error: 'invalid action' }));
     });
@@ -721,12 +792,20 @@ const server = http.createServer((req, res) => {
 });
 
 if (require.main === module) {
+  // F1 AI Race Engineer: push the state as fast as the game's 60 Hz data changes it (it used to go out every
+  // 50 ms, which made the HUD step), and at least every 100 ms for UI changes and the idle / paused state. Each
+  // frame carries sentAt (this PC's clock) so the page can place it on a timeline and interpolate between frames.
+  let sentPacketAt = -1, sentAt = 0;
   setInterval(() => {
     if (!clients.size) return;
+    const now = Date.now();
+    if (state.lastPacketAt === sentPacketAt && now - sentAt < 100) return;
+    sentPacketAt = state.lastPacketAt; sentAt = now;
     refreshLink();
+    state.sentAt = now;
     const msg = `data: ${JSON.stringify(state)}\n\n`;
     for (const c of clients) c.write(msg);
-  }, 50);
+  }, 8);
 
   server.listen(HTTP_PORT, '127.0.0.1', () => {
     console.log(`Overlay:  http://127.0.0.1:${HTTP_PORT}/   (works as an OBS Browser Source)`);
@@ -747,4 +826,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { state, handlePacket, updateUi, updateHaloLayout, updateHudScale, updateHudOffset };
+module.exports = { state, handlePacket, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset };

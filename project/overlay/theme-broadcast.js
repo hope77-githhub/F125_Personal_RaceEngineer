@@ -561,8 +561,10 @@
       const f = ['svg', 'png', 'webp'].map((e) => 'teams/' + team + '.' + e).find(has);
       if (!f) continue;
       for (const id of ids) {
-        css += '.row .team[data-team="' + id + '"]{font-size:0;background:url("/local-assets/' + f
-          + '") center/contain no-repeat content-box}.row .team[data-team="' + id + '"] svg{display:none}';
+        // F1 AI Race Engineer: the team radio card's logo too
+        const cells = ['.row .team[data-team="' + id + '"]', '#radioLogo[data-team="' + id + '"]'];
+        css += cells.join(',') + '{font-size:0;background:url("/local-assets/' + f + '") center/contain no-repeat content-box}'
+          + cells.map((c) => c + ' svg').join(',') + '{display:none}';
       }
     }
     if (css) document.body.classList.add('has-team-logos');

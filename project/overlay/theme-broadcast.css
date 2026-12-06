@@ -93,6 +93,7 @@ body.has-team-logos .row .team { padding: .4rem .1rem; }
 .row.pit .gap { color: #ffd23f; }
 #root:not(.timed) .row:first-child .gap { font-size: 0; }
 #root:not(.timed) .row:first-child .gap::after { content: "Interval"; font: 400 .8rem/1 var(--font); font-stretch: var(--font-stretch); }
+#root:not(.timed) #tower.gap-leader .row:first-child .gap::after { content: "Leader"; }   /* the column alternates */
 
 /* compound: coloured letter only (colour copied from the overlay's ring colour by theme-broadcast.js) */
 .row .tyre {
