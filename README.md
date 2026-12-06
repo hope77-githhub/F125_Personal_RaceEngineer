@@ -6,12 +6,11 @@
 
 ## 🎬 Demo
 
-**Turn the sound on**: the engineer's radio is part of the video.
+**[▶ Play the demo](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/)** with the sound on: the engineer's radio is part of the video.
 
-<!-- DEMO_VIDEO -->
-[![Demo: a race at Shanghai in F1 25 with the TV overlay, halo HUD and team radio](project/docs/images/demo_preview_shanghai.webp)](project/docs/videos/f1_demo_shanghai_race.mp4)
+[![Demo: a race at Shanghai in F1 25 with the TV overlay, halo HUD and team radio](project/docs/images/demo_preview_shanghai.webp)](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/)
 
-<sub>Lap 2–3 of a 20-lap race at Shanghai, driving the Red Bull from the TV-pod camera. Everything on screen except the car comes from this app, driven by the game's telemetry. Full clip with sound: [f1_demo_shanghai_race.mp4](project/docs/videos/f1_demo_shanghai_race.mp4) (57 s, 9 MB).</sub>
+<sub>Lap 2–3 of a 20-lap race at Shanghai, driving the Red Bull from the TV-pod camera. Everything on screen except the car comes from this app, driven by the game's telemetry. Full clip with sound: **[▶ watch on the demo page](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/)** (57 s, with a player and jump-to-moment buttons) · [mp4 file](docs/media/f1_demo_shanghai_race.mp4).</sub>
 
 **What you see and hear in the clip**
 

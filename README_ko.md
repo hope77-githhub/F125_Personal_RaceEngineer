@@ -6,12 +6,11 @@
 
 ## 🎬 데모
 
-**소리를 켜고 보세요**: 엔지니어 무전이 영상에 함께 들어 있어요.
+**[▶ 데모 재생](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/?lang=ko)**: 소리를 켜고 보세요. 엔지니어 무전이 영상에 함께 들어 있어요.
 
-<!-- DEMO_VIDEO -->
-[![데모: F1 25 상하이 레이스, TV 오버레이와 할로 HUD, 팀 라디오](project/docs/images/demo_preview_shanghai.webp)](project/docs/videos/f1_demo_shanghai_race.mp4)
+[![데모: F1 25 상하이 레이스, TV 오버레이와 할로 HUD, 팀 라디오](project/docs/images/demo_preview_shanghai.webp)](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/?lang=ko)
 
-<sub>상하이 20랩 레이스의 2~3랩을 레드불로 TV-pod 카메라 시점에서 달린 장면이에요. 차를 뺀 화면의 모든 그래픽은 이 앱이 게임 텔레메트리로 그린 거예요. 소리가 있는 전체 영상: [f1_demo_shanghai_race.mp4](project/docs/videos/f1_demo_shanghai_race.mp4) (57초, 9MB).</sub>
+<sub>상하이 20랩 레이스의 2~3랩을 레드불로 TV-pod 카메라 시점에서 달린 장면이에요. 차를 뺀 화면의 모든 그래픽은 이 앱이 게임 텔레메트리로 그린 거예요. 소리가 있는 전체 영상: **[▶ 데모 페이지에서 보기](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/?lang=ko)** (57초, 플레이어와 장면 이동 버튼) · [mp4 파일](docs/media/f1_demo_shanghai_race.mp4).</sub>
 
 **영상에서 보이고 들리는 것**
 

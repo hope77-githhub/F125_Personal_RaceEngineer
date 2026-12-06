@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F1 AI Race Engineer · Demo</title>
+<meta name="description" content="Demo of F1 AI Race Engineer: team radio, broadcast TV graphics and a halo HUD over EA SPORTS F1 25, driven by the game's live telemetry.">
+<meta property="og:title" content="F1 AI Race Engineer · Demo">
+<meta property="og:description" content="Team radio, broadcast TV graphics and a halo HUD over F1 25, driven by live telemetry.">
+<meta property="og:image" content="media/poster.jpg">
+<style>
+  :root {
+    --bg: #0d0f14; --panel: #151922; --line: #262c3a; --ink: #f2f4f8; --body: #b6bdcc; --muted: #7d8699;
+    --red: #e10600; --green: #20d37a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  a { color: var(--ink); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 56px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; letter-spacing: .2px; }
+  .brand::before { content: ""; width: 6px; height: 26px; background: var(--red); border-radius: 2px; }
+  .spacer { flex: 1; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; font-size: 13px;
+    font-weight: 600; text-decoration: none; cursor: pointer; }
+  .btn:hover { border-color: #3a4256; }
+  .btn.on { border-color: var(--red); }
+  h1 { font-size: clamp(22px, 3.4vw, 32px); line-height: 1.25; margin: 4px 0 8px; }
+  .lead { color: var(--body); margin: 0 0 18px; max-width: 760px; }
+  .player { position: relative; border-radius: 12px; overflow: hidden; background: #000;
+    border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+  video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #000; }
+  .sound { margin: 10px 2px 0; color: var(--muted); font-size: 13px; }
+  .sound b { color: var(--ink); }
+  h2 { font-size: 17px; margin: 34px 0 10px; }
+  .moments { display: grid; gap: 8px; }
+  .moment { display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: start; width: 100%;
+    text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; }
+  .moment:hover { border-color: #3a4256; }
+  .moment.now { border-color: var(--red); }
+  .t { font-variant-numeric: tabular-nums; font-weight: 800; color: var(--red); font-size: 15px; padding-top: 1px; }
+  .what { font-weight: 600; }
+  .radio { display: block; margin-top: 4px; color: var(--body); font-style: italic; }
+  .radio::before { content: "📻 "; font-style: normal; }
+  .tr { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .card { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+  .card b { display: block; margin-bottom: 4px; }
+  .card span { color: var(--body); font-size: 14px; }
+  footer { margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
+    display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  [data-lang="ko"] .en, [data-lang="en"] .ko { display: none !important; }
+</style>
+</head>
+<body data-lang="en">
+<div class="wrap">
+  <header>
+    <div class="brand">F1 AI Race Engineer</div>
+    <div class="spacer"></div>
+    <button class="btn" type="button" data-set-lang="ko">한국어</button>
+    <button class="btn" type="button" data-set-lang="en">English</button>
+    <a class="btn" href="https://github.com/hope77-githhub/F125_Personal_RaceEngineer">GitHub ↗</a>
+  </header>
+
+  <h1>
+    <span class="en">A race engineer on the team radio, and TV graphics over F1 25</span>
+    <span class="ko">팀 라디오로 말하는 레이스 엔지니어, 그리고 F1 25 위의 중계 그래픽</span>
+  </h1>
+  <p class="lead">
+    <span class="en">Lap 2–3 of a 20-lap race at Shanghai, driving the Red Bull from the TV-pod camera. Everything on screen except the car comes from this app, driven by the game's live telemetry: the timing tower, the lap card, the radio card, the halo HUD and the engineer's voice.</span>
+    <span class="ko">상하이 20랩 레이스의 2~3랩을 레드불로 TV-pod 카메라 시점에서 달린 장면이에요. 차를 뺀 화면의 모든 것, 타이밍 타워, 랩 카드, 무전 카드, 할로 HUD, 엔지니어 목소리는 이 앱이 게임의 실시간 텔레메트리로 만든 거예요.</span>
+  </p>
+
+  <div class="player">
+    <video id="demo" controls playsinline preload="metadata" poster="media/poster.jpg">
+      <source src="media/f1_demo_shanghai_race.mp4" type="video/mp4">
+    </video>
+  </div>
+  <p class="sound">
+    <span class="en">🔊 <b>Turn the sound on</b>: the engineer's radio is part of the video. 57 s, 720p.</span>
+    <span class="ko">🔊 <b>소리를 켜고 보세요</b>: 엔지니어 무전이 영상에 함께 들어 있어요. 57초, 720p.</span>
+  </p>
+
+  <h2><span class="en">What you see and hear (click to jump)</span><span class="ko">영상에서 보이고 들리는 것 (누르면 그 장면으로 이동)</span></h2>
+  <div class="moments">
+    <button class="moment" type="button" data-at="3.5" data-until="22">
+      <span class="t">0:04</span>
+      <span>
+        <span class="what en">Overtake into P11; the radio card opens on the right</span>
+        <span class="what ko">추월해서 11위, 오른쪽에 무전 카드가 열림</span>
+        <span class="radio">"Good move, that is the place. Position eleven. Keep it going."</span>
+        <span class="tr ko">좋은 추월입니다. 현재 11위, 계속 그렇게 가세요.</span>
+      </span>
+    </button>
+    <button class="moment" type="button" data-at="23.5" data-until="29.5">
+      <span class="t">0:24</span>
+      <span>
+        <span class="what en">Fastest-lap banner for another driver</span>
+        <span class="what ko">다른 드라이버의 패스티스트 랩 배너</span>
+      </span>
+    </button>
+    <button class="moment" type="button" data-at="29.5" data-until="37.5">
+      <span class="t">0:30</span>
+      <span>
+        <span class="what en">Yellow flag in the tower</span>
+        <span class="what ko">순위표에 옐로 플래그</span>
+        <span class="radio">"Yellow flag in sector three. No overtaking, be ready to lift."</span>
+        <span class="tr ko">섹터 3 옐로 플래그. 추월 금지, 감속할 준비를 하세요.</span>
+      </span>
+    </button>
+    <button class="moment" type="button" data-at="37.5" data-until="58">
+      <span class="t">0:38</span>
+      <span>
+        <span class="what en">Cold tyres after the first laps</span>
+        <span class="what ko">초반이라 타이어가 차가움</span>
+        <span class="radio">"The tyres are cold. Push harder to bring the temperature up."</span>
+        <span class="tr ko">타이어가 차갑습니다. 더 밀어붙여 온도를 올리세요.</span>
+      </span>
+    </button>
+  </div>
+
+  <h2><span class="en">What it does</span><span class="ko">주요 기능</span></h2>
+  <div class="features">
+    <div class="card">
+      <b><span class="en">🎧 Team radio</span><span class="ko">🎧 팀 라디오</span></b>
+      <span class="en">73 race situations from the formation lap to the flag: places, gaps, pit calls, flags, penalties, damage, weather. 1,174 pre-recorded lines.</span>
+      <span class="ko">포메이션 랩부터 체커 플래그까지 73가지 상황: 순위, 갭, 피트 콜, 깃발, 페널티, 손상, 날씨. 미리 녹음한 문장 1,174개.</span>
+    </div>
+    <div class="card">
+      <b><span class="en">📺 TV graphics</span><span class="ko">📺 중계 그래픽</span></b>
+      <span class="en">Timing tower with interval / leader gaps and +1 LAP, lap cards, fastest-lap banner, flags, radio card, smoothed at 60 fps.</span>
+      <span class="ko">앞차·선두 갭이 번갈아 나오고 +1 LAP까지 표시하는 타이밍 타워, 랩 카드, 패스티스트 랩 배너, 깃발, 무전 카드를 60fps로 부드럽게.</span>
+    </div>
+    <div class="card">
+      <b><span class="en">🪖 Halo HUD</span><span class="ko">🪖 할로 HUD</span></b>
+      <span class="en">Speed, gear, RPM, pedals, battery, boost / overtake, active aero and the next turn, laid onto the car.</span>
+      <span class="ko">속도, 기어, RPM, 페달, 배터리, 부스트·오버테이크, 액티브 에어로, 다음 코너를 차 위에 겹쳐서.</span>
+    </div>
+    <div class="card">
+      <b><span class="en">📊 Dashboard</span><span class="ko">📊 대시보드</span></b>
+      <span class="en">Lap and sector times, tyres, setup and a turn-by-turn comparison with the car ahead and the leader.</span>
+      <span class="ko">랩·섹터 기록, 타이어, 셋업, 앞차·선두와의 코너별 비교.</span>
+    </div>
+  </div>
+
+  <footer>
+    <span class="en">For EA SPORTS™ F1 25 (including the 2026 season pack). Not affiliated with EA, Codemasters or Formula 1.</span>
+    <span class="ko">EA SPORTS™ F1 25(2026 시즌 팩 포함)용. EA, Codemasters, Formula 1과 관련 없는 개인 프로젝트예요.</span>
+    <span class="spacer"></span>
+    <a href="https://github.com/hope77-githhub/F125_Personal_RaceEngineer#readme"><span class="en">Read the README</span><span class="ko">README 보기</span></a>
+  </footer>
+</div>
+<script>
+  // Language: ?lang=ko / ?lang=en, else the browser's language.
+  const params = new URLSearchParams(location.search);
+  const setLang = (l) => {
+    document.body.dataset.lang = l;
+    document.documentElement.lang = l;
+    document.querySelectorAll('[data-set-lang]').forEach((b) => b.classList.toggle('on', b.dataset.setLang === l));
+  };
+  setLang(params.get('lang') || ((navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en'));
+  document.querySelectorAll('[data-set-lang]').forEach((b) => b.addEventListener('click', () => setLang(b.dataset.setLang)));
+
+  // Moments: click to jump there and play; the one playing now is highlighted.
+  const video = document.getElementById('demo');
+  const moments = [...document.querySelectorAll('.moment')];
+  moments.forEach((m) => m.addEventListener('click', () => {
+    video.currentTime = Number(m.dataset.at);
+    video.play().catch(() => {});
+    video.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }));
+  video.addEventListener('timeupdate', () => {
+    const t = video.currentTime;
+    moments.forEach((m) => m.classList.toggle('now', t >= Number(m.dataset.at) && t < Number(m.dataset.until)));
+  });
+</script>
+</body>
+</html>
