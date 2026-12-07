@@ -1027,6 +1027,7 @@ const TV_TEXT = {
     ready: ['📺 TV READY', 'ON: overlay running, no game data right now. Click to turn off.'],
     live: ['📺 TV ON', 'ON: showing live game data. Ctrl+Alt+H show/hide, Ctrl+Alt+E edit layout. Click to turn off.'],
     error: ['📺 TV ERROR', 'TV overlay error'],
+    offline: ['Server offline', 'No answer from the app server (port 8080). Reconnecting.'],
   },
   ko: {
     off: ['📺 TV OFF', 'TV 오버레이가 꺼져 있어요. 누르면 켜집니다.'],
@@ -1037,9 +1038,10 @@ const TV_TEXT = {
     ready: ['📺 TV 대기', 'ON: 오버레이는 켜져 있고 지금은 게임 데이터가 없어요. 누르면 꺼집니다.'],
     live: ['📺 TV ON', 'ON: 실시간 게임 데이터를 표시 중이에요. Ctrl+Alt+H 표시/숨김, Ctrl+Alt+E 배치 편집. 누르면 꺼집니다.'],
     error: ['📺 TV 오류', 'TV 오버레이 오류'],
+    offline: ['서버 연결 끊김', '앱 서버(포트 8080)가 응답하지 않아요. 다시 연결하는 중이에요.'],
   },
 };
-const TV_DOT = { live: 'var(--color-semantic-up)', error: 'var(--color-semantic-down)' };
+const TV_DOT = { live: 'var(--color-semantic-up)', error: 'var(--color-semantic-down)', offline: 'var(--color-semantic-down)' };
 
 function useTvOverlay() {
   const [st, setSt] = useState(null);
@@ -1051,7 +1053,8 @@ function useTvOverlay() {
     })
       .then((r) => r.json())
       .then((s) => { setSt(s); return s; })
-      .catch(() => setSt({ enabled: false, state: 'error', error: 'Backend not reachable' }));
+      // no answer: keep the last known switch position, mark the server as offline (the next poll retries)
+      .catch(() => setSt((prev) => ({ ...(prev || {}), state: 'offline', error: null })));
   useEffect(() => {
     call('status');
     const id = setInterval(() => call('status'), 2500);
@@ -1062,7 +1065,7 @@ function useTvOverlay() {
   const install = () => call('install', 'POST');
   // one-button form (dashboard header): install when needed, otherwise ON <-> OFF
   const toggle = () => (st?.state === 'needs_install' ? install() : setEnabled(!st?.enabled));
-  return { st, state: st?.state || 'off', setEnabled, install, toggle };
+  return { st, state: st?.state || 'off', offline: st?.state === 'offline', setEnabled, install, toggle };
 }
 
 function tvText(language, state) {
@@ -1072,12 +1075,14 @@ function tvText(language, state) {
 function TvOverlayButton({ tv, language }) {
   const [label, tip] = tvText(language, tv.state);
   const dot = TV_DOT[tv.state] || (tv.st?.enabled ? '#f5a623' : null);
+  const bad = tv.state === 'error' || tv.offline;
   return (
     <button
       onClick={tv.toggle}
-      className={`btn-secondary-light ${tv.st?.enabled ? 'active' : ''}`}
+      disabled={tv.offline}
+      className={`btn-secondary-light ${tv.st?.enabled && !tv.offline ? 'active' : ''}`}
       title={tv.state === 'error' && tv.st?.error ? `${tip}: ${tv.st.error}` : tip}
-      style={tv.state === 'error' ? { borderColor: 'var(--color-semantic-down)', color: 'var(--color-semantic-down)' } : undefined}
+      style={bad ? { borderColor: 'var(--color-semantic-down)', color: 'var(--color-semantic-down)', opacity: 1 } : undefined}
     >
       {label}
       {dot && <span style={{ color: dot, marginLeft: '6px' }}>●</span>}
@@ -3500,7 +3505,7 @@ const SETUP_TEXT = {
     overlayHelp: '게임을 창 모드(전체 화면)로 실행해야 보여요. Ctrl+Alt+H 표시/숨김 · Ctrl+Alt+E 배치 편집',
     tv: {
       needs_install: '설치 필요 · 약 370MB', installing: '설치 중…', waiting: '게임 대기 중',
-      starting: '시작 중…', ready: '게임 대기 중', live: '표시 중', error: '오류',
+      starting: '시작 중…', ready: '게임 대기 중', live: '표시 중', error: '오류', offline: '서버 연결 끊김',
     },
     install: '설치',
     rec: '녹화 저장', recOn: '리플레이로 다시 볼 수 있어요', recOff: '세션이 끝나면 지워져요',
@@ -3523,7 +3528,7 @@ const SETUP_TEXT = {
     overlayHelp: 'The game must run in windowed (fullscreen) mode. Ctrl+Alt+H show/hide · Ctrl+Alt+E edit layout',
     tv: {
       needs_install: 'Install needed · ~370 MB', installing: 'Installing…', waiting: 'Waiting for the game',
-      starting: 'Starting…', ready: 'Waiting for the game', live: 'On screen', error: 'Error',
+      starting: 'Starting…', ready: 'Waiting for the game', live: 'On screen', error: 'Error', offline: 'Server offline',
     },
     install: 'Install',
     rec: 'Keep recordings', recOn: 'Sessions can be replayed later', recOff: 'Deleted when the session ends',
@@ -3609,7 +3614,7 @@ function SetupPage({ onStart }) {
       ? currentCircuitObj.files.map((f) => f.lap)
       : [];
   const tvOn = !!tv.st?.enabled;
-  const tvStatus = tvOn ? s.tv[tv.state] : null;
+  const tvStatus = tv.offline ? s.tv.offline : tvOn ? s.tv[tv.state] : null;
   const tvDot = TV_DOT[tv.state] || '#f5a623';
   const start = () =>
     onStart({
@@ -3809,7 +3814,7 @@ function SetupPage({ onStart }) {
             {tv.state === 'needs_install' && (
               <button type="button" onClick={tv.install} className="btn-secondary-light">{s.install}</button>
             )}
-            <Switch on={tvOn} onChange={(on) => tv.setEnabled(on)} label={s.overlay} />
+            <Switch on={tvOn} onChange={(on) => tv.setEnabled(on)} label={s.overlay} disabled={tv.offline} />
           </div>
 
           {rec && (
