@@ -32,8 +32,13 @@ const RECORD = process.argv.includes('--record'); // samples the player's data t
 const MAX_CARS = 24;
 const HEADER = 29;
 const MAX_BODY = 2048;
-const UI_KEYS = ['all', 'tower', 'lap', 'onboard', 'halo', 'cards', 'flags', 'fastest', 'edit', 'boxHide', 'radio', 'gapCycle'];
-const OFFSET_HUDS = ['tower', 'onboard', 'lap', 'cards', 'flags', 'fastest', 'radio'];   // HUDs moved by --dx / --dy
+const UI_KEYS = ['all', 'tower', 'lap', 'onboard', 'halo', 'cards', 'flags', 'fastest', 'edit', 'boxHide', 'radio', 'gapCycle',
+  'car', 'compact', 'pauseHide'];
+const OFFSET_HUDS = ['tower', 'onboard', 'lap', 'cards', 'flags', 'fastest', 'radio', 'car'];   // HUDs moved by --dx / --dy
+// F1 AI Race Engineer: the driving preferences are remembered between runs (the HUD on/off switches start
+// from their defaults each time, as before)
+const PREF_KEYS = ['car', 'compact', 'pauseHide'];
+const PREF_FILE = path.join(__dirname, 'hud-prefs.json');
 const HALO_FILE = path.join(__dirname, 'halo-layouts.json');
 const HUD_SCALE_FILE = path.join(__dirname, 'hud-scales.json');
 const HUD_OFFSET_FILE = path.join(__dirname, 'hud-offsets.json');
@@ -50,7 +55,7 @@ try {
   const saved = JSON.parse(fs.readFileSync(HALO_FILE, 'utf8'));
   if (saved && typeof saved === 'object' && saved.default) haloLayouts = saved;
 } catch (_) { /* first run */ }
-const hudScales = { tower: 1, onboard: 1, halo: 1, lap: 1, cards: 1, flags: 1, fastest: 1, radio: 1 };
+const hudScales = { tower: 1, onboard: 1, halo: 1, lap: 1, cards: 1, flags: 1, fastest: 1, radio: 1, car: 1 };
 try {
   const saved = JSON.parse(fs.readFileSync(HUD_SCALE_FILE, 'utf8'));
   for (const key of Object.keys(hudScales)) {
@@ -85,7 +90,10 @@ const state = {
     mode: 'auto', cards: true, edit: false, toast: '', toastUntil: 0, autofit: 0,
     boxHide: true,   // F1 AI Race Engineer: hide the overlay while the player is in the box (see playerInBox)
     radio: true,     // F1 AI Race Engineer: team radio card while the engineer talks (see updateRadio)
-    gapCycle: true },   // F1 AI Race Engineer: race tower gap alternates interval / leader every 5 s
+    gapCycle: true,   // F1 AI Race Engineer: race tower gap alternates interval / leader every 5 s
+    car: true,        // F1 AI Race Engineer: car status card (tyre wear, fuel, damage) in practice and the race
+    compact: false,   // F1 AI Race Engineer: short tower, only the leader and the cars around the player
+    pauseHide: true },   // F1 AI Race Engineer: hide the overlay while the game is paused (menus stay clear)
   turn: turns.state,
   haloLayouts,
   hudScales,
@@ -93,6 +101,9 @@ const state = {
   visible: false,   // game data has arrived (the HUD stays on screen even while the game is paused)
   playerInBox: false,   // F1 AI Race Engineer: the player's car is in the garage or the pit lane (lap data)
   radio: null,      // F1 AI Race Engineer: team radio card { id, text (engineer), driver, speakFrom, speakUntil, hideAt }
+  // F1 AI Race Engineer: the viewed car's condition for the car status card. wear: tyre wear in % (null until
+  // the car damage packet arrives); fuelLaps: laps of fuel in hand (+) or short (-); damage in %
+  health: { wear: null, fuelLaps: null, damage: { wing: 0, rearWing: 0, floor: 0, diffuser: 0, sidepod: 0, engine: 0, gearbox: 0 } },
   paused: false,    // no packets for more than 3 s: data frozen
   best: { lap: 0, s1: 0, s2: 0, s3: 0 },
   car: { speed: 0, gear: 0, rpm: 0, maxRpm: 13000, throttle: 0, brake: 0, drs: 0,
@@ -262,7 +273,25 @@ function parseCarStatus(buf, player) { // id 7
     state.ers.mode = buf.readUInt8(o + 41);
     state.car.fiaFlag = buf.readInt8(o + 28);   // flag shown to the player: 3 = yellow
     state.car.drsAllowed = state.format === 2026 ? 0 : buf.readUInt8(o + 22);
+    const fuelLaps = buf.readFloatLE(o + 13);   // laps of fuel left over (+) or missing (-) at the flag
+    state.health.fuelLaps = Number.isFinite(fuelLaps) && Math.abs(fuelLaps) < 100 ? Math.round(fuelLaps * 100) / 100 : null;
   }
+}
+
+// id 10: car damage. Tyre wear comes as 4 floats in the order RL, RR, FL, FR.
+function parseCarDamage(buf, player) {
+  const layout = layoutOf(buf.length, 0, [[24, 46], [22, 46]]);
+  note(10, buf.length, layout);
+  if (!layout || player >= layout.count) return;
+  const o = HEADER + player * layout.stride;
+  const wear = [0, 4, 8, 12].map(k => buf.readFloatLE(o + k));
+  if (wear.every(v => Number.isFinite(v) && v >= 0 && v <= 100)) {
+    const r = (v) => Math.round(v * 10) / 10;
+    state.health.wear = { fl: r(wear[2]), fr: r(wear[3]), rl: r(wear[0]), rr: r(wear[1]) };
+  }
+  const pct = (at) => Math.min(100, buf.readUInt8(o + at));
+  state.health.damage = { wing: Math.max(pct(28), pct(29)), rearWing: pct(30), floor: pct(31), diffuser: pct(32),
+    sidepod: pct(33), gearbox: pct(36), engine: pct(37) };
 }
 
 function parseCarTelemetry2(buf, player) { // id 16: 2026 active aero and overtake mode
@@ -382,6 +411,22 @@ function parseEvent(buf) { // id 3: one-off broadcast events
   }
 }
 
+// F1 AI Race Engineer: the HUD's fast numbers (speed, gear, RPM, pedals) come in the car telemetry packet. The
+// moment one arrives the state goes out to the page (onCarData, set by the stream below) instead of waiting for
+// the next tick of a timer, and the page is told how far apart these packets are (state.carGap, ms, smoothed):
+// it draws that far in the past to interpolate between two of them - about 27 ms at the game's 60 Hz setting,
+// 60 ms at 20 Hz - instead of a fixed 50 ms.
+let onCarData = null;
+let carDataAt = 0, carGapMs = 50;
+function markCarData() {
+  const now = Date.now();
+  const gap = now - carDataAt;
+  if (carDataAt && gap > 2 && gap < 500) carGapMs += (gap - carGapMs) * 0.1;
+  carDataAt = now;
+  state.carGap = Math.round(carGapMs);
+  if (onCarData) onCarData();
+}
+
 function handlePacket(buf) {
   if (buf.length < HEADER) return;
   const id = buf.readUInt8(6);
@@ -399,6 +444,7 @@ function handlePacket(buf) {
     state.redFlag = false;
     state.fastestLap = null;
     state.safetyDelta = { seconds: null, available: false, updatedAt: 0, lastNonZeroAt: 0 };
+    state.health = { wear: null, fuelLaps: null, damage: { wing: 0, rearWing: 0, floor: 0, diffuser: 0, sidepod: 0, engine: 0, gearbox: 0 } };
     lastFastestKey = '';
   }
   state.sessionUid = uid;
@@ -439,10 +485,12 @@ function handlePacket(buf) {
     else if (id === 4) parseParticipants(buf);
     else if (id === 6) parseCarTelemetry(buf, state.viewCar);
     else if (id === 7) parseCarStatus(buf, state.viewCar);
+    else if (id === 10) parseCarDamage(buf, state.viewCar);
     else if (id === 16) parseCarTelemetry2(buf, state.viewCar);
   } catch (err) {
     if (DEBUG) console.log('[debug] could not read packet', id, err.message);
   }
+  if (id === 6) markCarData();
 }
 
 // ----------------------------------------------------------------- demo ---
@@ -567,16 +615,26 @@ function startDemo() {
     const demoLaps = state.cars.slice(0, names.length).map(c => c.bestLap).filter(Boolean);
     state.best = { lap: demoLaps.length ? Math.min(...demoLaps) : 0,
       s1: 27500, s2: 29500, s3: 31000 };
+    const stint = (t % 240) / 240;   // F1 AI Race Engineer: car status card: a 4-minute "stint"
+    state.health = { wear: { fl: +(6 + stint * 52).toFixed(1), fr: +(5 + stint * 47).toFixed(1), rl: +(8 + stint * 60).toFixed(1), rr: +(7 + stint * 57).toFixed(1) },
+      fuelLaps: +(1.2 - stint * 1.7).toFixed(2),
+      damage: { wing: stint > 0.5 ? 14 : 0, rearWing: 0, floor: stint > 0.75 ? 6 : 0, diffuser: 0, sidepod: 0, engine: 0, gearbox: 0 } };
     if (t >= demoRadio.next) {
       demoRadio.n += 1;
       updateRadio({ action: 'start', id: 'demo' + demoRadio.n, ...DEMO_RADIO[(demoRadio.n - 1) % DEMO_RADIO.length], delayMs: 600 });
       demoRadio.next = t + 20;
     }
     state.lastPacketAt = Date.now();
+    markCarData();
   }, 50);
 }
 
 // ----------------------------------------------------------------- http ---
+
+try {
+  const saved = JSON.parse(fs.readFileSync(PREF_FILE, 'utf8'));
+  for (const key of PREF_KEYS) if (typeof saved[key] === 'boolean') state.ui[key] = saved[key];
+} catch (_) { /* first run */ }
 
 const clients = new Set();
 
@@ -602,6 +660,10 @@ function updateUi(action) {
     ui.mode = action.mode;
     label = `MODE: ${ui.mode.toUpperCase()}`;
   } else return false;
+  const changed = action.toggle || action.set;
+  if (PREF_KEYS.includes(changed)) {
+    try { fs.writeFileSync(PREF_FILE, JSON.stringify(Object.fromEntries(PREF_KEYS.map(k => [k, !!ui[k]])), null, 2) + '\n'); } catch (_) {}
+  }
   ui.toast = label;
   ui.toastUntil = Date.now() + (typeof action.toast === 'string' ? 6000 : 1800);
   if (require.main === module) console.log('[ui] ' + label);
@@ -795,16 +857,35 @@ if (require.main === module) {
   // F1 AI Race Engineer: push the state as fast as the game's 60 Hz data changes it (it used to go out every
   // 50 ms, which made the HUD step), and at least every 100 ms for UI changes and the idle / paused state. Each
   // frame carries sentAt (this PC's clock) so the page can place it on a timeline and interpolate between frames.
-  let sentPacketAt = -1, sentAt = 0;
-  setInterval(() => {
-    if (!clients.size) return;
-    const now = Date.now();
-    if (state.lastPacketAt === sentPacketAt && now - sentAt < 100) return;
+  // One frame per car telemetry packet, sent as soon as the packets that arrived with it are read (setImmediate
+  // runs right after this batch of datagrams): the page gets the car's numbers about 1 ms after the app did,
+  // where a timer tick used to add up to 15 ms. FAST_MIN_MS only guards against a flood. The timer is the
+  // fallback for everything else: the other packets when no car telemetry is flowing (menus, garage), UI
+  // changes, and the idle / paused state.
+  const FAST_MIN_MS = 8, SLOW_MIN_MS = 30;
+  let sentPacketAt = -1, sentAt = 0, fastQueued = false;
+  const send = (now) => {
     sentPacketAt = state.lastPacketAt; sentAt = now;
     refreshLink();
     state.sentAt = now;
     const msg = `data: ${JSON.stringify(state)}\n\n`;
     for (const c of clients) c.write(msg);
+  };
+  onCarData = () => {
+    if (fastQueued || !clients.size) return;
+    fastQueued = true;
+    setImmediate(() => {
+      fastQueued = false;
+      const now = Date.now();
+      if (clients.size && now - sentAt >= FAST_MIN_MS) send(now);
+    });
+  };
+  setInterval(() => {
+    if (!clients.size) return;
+    const now = Date.now();
+    if (now - sentAt < SLOW_MIN_MS) return;
+    if (state.lastPacketAt === sentPacketAt && now - sentAt < 100) return;
+    send(now);
   }, 8);
 
   server.listen(HTTP_PORT, '127.0.0.1', () => {
@@ -826,4 +907,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { state, handlePacket, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset };
+module.exports = { state, handlePacket, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset, parseCarDamage };

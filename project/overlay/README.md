@@ -29,7 +29,8 @@ or show-desktop it takes the top again within half a second, without ever taking
 
 ## What it shows
 
-- **Timing tower** — positions, intervals, tyres, pit and retirements. The header reads `SPRINT` in a sprint race and
+- **Timing tower** — positions, intervals, tyres, pit and retirements. When places change the two rows slide past
+  each other and the position cell flashes green (place gained) or red (place lost). The header reads `SPRINT` in a sprint race and
   `FIA Formula 1 World Championship` otherwise; practice and qualifying show the session (`FP1`, `Q2`, …) and the time
   left, plus the elimination-zone line in Q1/Q2.
 - **Lap cards**
@@ -47,6 +48,14 @@ or show-desktop it takes the top again within half a second, without ever taking
 - **Race control** — yellow flag, Safety Car, VSC and red flag in the tower header; a VSC/SC delta panel only while the
   game sends a recent delta; an 8-second purple fastest-lap banner near the top of the screen.
 - **Onboard card** — name, team and number of the viewed driver (off by default; the game does not report the camera).
+- **Car status card** (practice and race, under your lap card) — wear of the four tyres (yellow from 40 %, red from
+  60 %), in a race the fuel margin in laps (`+0.42 LAPS` green, `-0.30 LAPS` red), and a damage line that only appears
+  when the front wing, rear wing, floor, diffuser or sidepods are damaged. It answers the questions that otherwise
+  need the in-game MFD, without taking a hand off the wheel.
+- **Compact tower** (off by default) — the tower shrinks to the leader plus the two cars ahead of and behind the
+  viewed car, so it covers far less of the left edge of the track in a race.
+- **Hidden while paused** — the whole HUD goes away while the game reports a pause, so it never covers the pause menu
+  (can be switched off in `/control`).
 
 ## Control panel and hotkeys
 
@@ -62,6 +71,8 @@ Open `http://127.0.0.1:8090/control` (standalone: port `8080`). Every HUD can be
 | `Ctrl+Alt+L` | My lap card (practice / race) |
 | `Ctrl+Alt+G` | Halo |
 | `Ctrl+Alt+O` | Onboard card |
+| `Ctrl+Alt+C` | Car status card |
+| `Ctrl+Alt+R` | Compact tower |
 | `Ctrl+Alt+F` | Tower alerts and VSC/SC delta |
 | `Ctrl+Alt+V` | Fastest-lap banner |
 | `Ctrl+Alt+M` | Cycle Automatic → Qualifying → Race |
@@ -69,11 +80,12 @@ Open `http://127.0.0.1:8090/control` (standalone: port `8080`). Every HUD can be
 | `Ctrl+Alt+A` or `Ctrl+Alt+F9` | Halo auto-fit (see below) |
 
 Each action has a second hotkey in case another program has taken one; a short notice at the bottom of the screen
-says whether they all registered. With the overlay page focused in a browser, the keys `H T K L G O F V M` do the same.
+says whether they all registered. With the overlay page focused in a browser, the keys `H T K L G O C R F V M` do the same.
 
 **Edit mode:** pause the game from its own menu, press `Ctrl+Alt+E`, drag a HUD to move it, use the yellow corner or
 the mouse wheel to resize it, double-click to reset, and leave with `Esc`. Data stays frozen while you edit. Positions
-and sizes are saved in `hud-offsets.json`, `hud-scales.json` and `halo-layouts.json` (personal, never committed).
+and sizes are saved in `hud-offsets.json`, `hud-scales.json` and `halo-layouts.json`, and the car status / compact
+tower / hide-on-pause switches in `hud-prefs.json` (personal, never committed).
 
 **Halo auto-fit:** the overlay can find your car's halo on screen by itself. The first time you drive a team that
 has no halo profile yet (halo HUD on, 80+ km/h), the window hides its HUD for a quarter of a second, captures the
@@ -107,12 +119,13 @@ F1 25 ──UDP──> server.js ──HTTP/SSE──> overlay.html  (Electron w
 
 | Packet | Used for |
 |---|---|
-| Session (1) | session type, total laps, time left, SC/VSC state, marshal-zone yellow flags |
+| Session (1) | session type, total laps, time left, SC/VSC state, marshal-zone yellow flags, game paused |
 | Lap data (2) | positions, lap and sector times, pit state, VSC/SC delta, lap distance (turn number) |
 | Event (3) | `FTLP` fastest lap, `RDFL` red flag, `SCAR` safety car |
 | Participants (4) | names, teams, numbers |
 | Car telemetry (6) | speed, gear, RPM, brake, throttle, steering |
-| Car status (7) | tyres, ERS store and mode (Boost), flag shown to the player, max RPM |
+| Car status (7) | tyres, ERS store and mode (Boost), flag shown to the player, max RPM, fuel margin in laps |
+| Car damage (10) | tyre wear and bodywork damage of your car (car status card) |
 | Session history (11) | best laps and best sectors |
 | Car telemetry 2 (16) | 2026 active aero and overtake state and activation distances |
 
@@ -133,8 +146,23 @@ stays at exactly zero for over a second can hide it even if it is still required
 | `node check-window.js` | Checks that the window starts and registers its hotkeys, without opening it |
 | `node server.js` + `node replay-dump.js` | Replays the recorded packets to a local server (a frozen sample, not a moving lap) |
 
+## Performance
+
+The page draws at most about 60 times a second (also on 120/144 Hz monitors) and only touches the parts of the HUD
+whose value changed: a frame of the race layout changes about 8 DOM nodes instead of rewriting about 290, and the
+script time per frame went from roughly 0.9 ms to 0.2 ms (measured on the demo race in Chromium). While the HUD is
+hidden (pause, pits, switched off) nothing is drawn.
+
+Delay behind the game: the server pushes a frame to the page as soon as a car-telemetry packet arrives (instead of
+on a fixed 20 ms timer), and the page's smoothing delay follows the time between packets (about 25 ms at 60 Hz,
+about 58 ms at 20 Hz) instead of a fixed 50 ms. Measured end to end with a 60 Hz feed through the app's UDP forward
+(packet sent → value on the page, Chromium): 62 ms before, 23 ms now on average, 28 ms with the dashboard open and
+recording. This was measured with recorded packets, not inside the game.
+
 ## Known limits
 
+- The pause flag comes from the session packet; if a game mode does not send it, the HUD still hides after 3 s
+  without packets, as before.
 - The telemetry does not say which camera is active: switch the onboard card and the halo by hand.
 - The halo position differs between teams, cars, cameras and resolutions: calibrate it per team in `/control` or edit mode.
 - Brake and throttle follow the values the game sends; a device that only sends 0 % / 100 % gives binary bars.
@@ -151,6 +179,8 @@ stays at exactly zero for over a second can hide it even if it is still required
 | Shows in a browser but not over the game | Game in Windowed (Fullscreen); the overlay window is installed and running |
 | Halo misaligned | `/control` → pick the team and adjust, or edit mode |
 | My lap card missing | It shows in practice and races (not qualifying); check `Ctrl+Alt+L` and the button in `/control` |
+| Car status card missing | It shows in practice and races; check `Ctrl+Alt+C`. Fuel appears only in a race, damage only when there is some |
+| Tower shows only a few cars | Compact tower is on: `Ctrl+Alt+R` or the switch in `/control` |
 | A hotkey does nothing | Another program took it: use the second hotkey or the button in `/control` |
 
 ## Licence and artwork

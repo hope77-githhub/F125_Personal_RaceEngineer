@@ -162,6 +162,8 @@ app.whenReady().then(() => {
     [['Control+Alt+G'], { toggle: 'halo' }],
     [['Control+Alt+M'], { cycleMode: true }],
     [['Control+Alt+K'], { toggle: 'cards' }],
+    [['Control+Alt+C'], { toggle: 'car' }],        // F1 AI Race Engineer: car status card
+    [['Control+Alt+R'], { toggle: 'compact' }],    // F1 AI Race Engineer: compact tower (leader + cars around me)
     [['Control+Alt+E', 'Control+Shift+E'], { toggle: 'edit' }],
     [['Control+Alt+A', 'Control+Alt+F9'], () => autoFitHalo()],
   ]) {

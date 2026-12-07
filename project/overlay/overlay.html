@@ -81,6 +81,15 @@
   #tower .row .gap { animation: gapIn .35s ease-out; }
   #tower.gap-leader .row .gap { animation-name: gapInLeader; }
   @keyframes gapIn { from { opacity: 0; } }
+  /* a place won or lost, as on the broadcast: the row slides in from the place it left, and its position cell
+     shows green (gained) or red (lost) for a moment */
+  .row.mv { animation: rowMove .5s cubic-bezier(.2, .8, .2, 1); }
+  .row.mv-up { position: relative; z-index: 2; }
+  .row.mv-up .pos { animation: posGain 2.4s ease-out; }
+  .row.mv-down .pos { animation: posLoss 2.4s ease-out; }
+  @keyframes rowMove { from { transform: translateY(calc(var(--mv, 1) * 1.75rem)); } }
+  @keyframes posGain { 0%, 65% { background: #19c37d; color: #04140c; } }
+  @keyframes posLoss { 0%, 65% { background: #e5484d; color: #fff; } }
   @keyframes gapInLeader { from { opacity: 0; } }
   .row .live { display: none; text-align: right; padding-right: .2rem; font-size: .67rem; white-space: nowrap; }
   .sectorDots { display: flex; justify-content: flex-end; gap: .12rem; }
@@ -215,6 +224,33 @@
     color: var(--driver-color, #e10600); background: #1c2024b8; border-left: .1rem solid #ffffff22;
     font: italic 900 3.25rem/1 "Arial Narrow", "Bahnschrift", sans-serif; }
 
+  /* F1 AI Race Engineer: compact tower (the leader, then the cars around the player): a small break after the leader */
+  #tower .row.sep { margin-top: .3rem; }
+
+  /* F1 AI Race Engineer: car status card under the lap card (practice and race): tyre wear per wheel, laps of
+     fuel in hand, bodywork damage. What the driver would otherwise open the in-game MFD for. */
+  #carCard { position: absolute; right: 1.6rem; top: calc(3.4vh + 6.3rem); width: 15.4rem; display: none;
+    transform: scale(var(--car-scale, 1)); transform-origin: top right;
+    background: #0b0c0fee; color: #fff; filter: drop-shadow(.1rem .15rem .3rem #000a); }
+  #carCard.on, body.edit #carCard { display: flex; }
+  #carCard .ccBox { flex: 1; min-width: 0; padding: .3rem .55rem .36rem; border-left: 1px solid #ffffff1c; }
+  #carCard .ccBox:first-child { border-left: 0; flex: 1.45; }
+  #carCard .ccBox.off { display: none; }
+  body.edit #carCard .ccBox.off { display: block; }
+  #carCard .ccLbl { display: block; font-size: .56rem; font-weight: 800; letter-spacing: .06em; color: #c9ccd2; white-space: nowrap; }
+  #carCard .ccTyres { display: grid; grid-template-columns: 1fr 1fr; gap: .12rem .6rem; margin-top: .16rem; }
+  #carCard .ccTyres span { display: flex; justify-content: space-between; align-items: baseline;
+    font-size: .95rem; font-weight: 800; line-height: 1.05; }
+  #carCard .ccTyres small { font-size: .54rem; font-weight: 700; color: #a9acb8; }
+  #carCard .ccVal { display: block; margin-top: .16rem; font-size: 1.3rem; font-weight: 800; line-height: 1.1; white-space: nowrap; }
+  #carCard .ccVal small { margin-left: .22rem; font-size: .54rem; font-weight: 700; color: #c9ccd2; }
+  #carCard .ccDmg b { display: block; margin-top: .16rem; font-size: .78rem; font-weight: 800; line-height: 1.12; white-space: nowrap; color: #ffd23f; }
+  #carCard .ccDmg b.bad { color: #ff5a4d; }
+  #carCard .ccDmg b:empty { display: none; }
+  #carCard b.warn { color: #ffd23f; }
+  #carCard b.bad { color: #ff5a4d; }
+  #carCard b.good { color: var(--good); }
+
   /* F1 AI Race Engineer: team radio card, as on the broadcast: the player's surname (team colour) over RADIO, the
      car number, a waveform on a line across the card and the white team logo, then the radio in quotes: the
      driver's words in the team colour on the right, the engineer's in white on the left, typed out quickly.
@@ -334,6 +370,13 @@
     <div id="driverText"><span id="driverFirst"></span><strong id="driverLast"></strong>
       <div id="driverTeam"><span id="driverTeamName"></span><span id="driverLogo"></span></div>
     </div><div id="driverNumber"></div>
+  </div>
+  <div id="carCard" data-hud="car" data-label="CAR STATUS">
+    <div class="ccBox"><span class="ccLbl">TYRE WEAR %</span>
+      <div class="ccTyres"><span><small>FL</small><b id="ccFL">–</b></span><span><small>FR</small><b id="ccFR">–</b></span>
+        <span><small>RL</small><b id="ccRL">–</b></span><span><small>RR</small><b id="ccRR">–</b></span></div></div>
+    <div class="ccBox" id="ccFuelBox"><span class="ccLbl">FUEL</span><span class="ccVal"><b id="ccFuel">–</b><small>LAPS</small></span></div>
+    <div class="ccBox" id="ccDmgBox"><span class="ccLbl">DAMAGE</span><span class="ccDmg"><b id="ccDmg1"></b><b id="ccDmg2"></b></span></div>
   </div>
   <div id="radioCard" data-hud="radio" data-label="TEAM RADIO" aria-live="polite">
     <div class="rcHead"><span id="radioName">DRIVER</span><b>RADIO</b></div>
@@ -456,6 +499,20 @@
       tyre: r.children[5].querySelector('.tyre'), age: r.children[5].querySelector('.age') });
   }
 
+  // Places from one frame to the next (car index -> place), to show a place won or lost. A change of session,
+  // or many cars changing at once (a restart, a flashback, a replay jump), is a new order, not overtaking.
+  const lastPlace = new Map();
+  let lastPlaceKey = '';
+  function moveRow(r, gained) {
+    const node = r.el;
+    node.classList.remove('mv', 'mv-up', 'mv-down');
+    void node.offsetWidth;                                  // restart the animation if this row is still in one
+    node.style.setProperty('--mv', String(Math.max(-2, Math.min(2, gained))));
+    node.classList.add('mv', gained > 0 ? 'mv-up' : 'mv-down');
+    clearTimeout(r.mvTimer);
+    r.mvTimer = setTimeout(() => node.classList.remove('mv', 'mv-up', 'mv-down'), 2600);
+  }
+
   const cutBand = document.createElement('div');
   cutBand.id = 'cutBand'; cutBand.textContent = 'Elimination Zone';
   tower.appendChild(cutBand);
@@ -494,6 +551,35 @@
     haloBrakeText: $('haloBrakeText'), haloThrottleText: $('haloThrottleText'),
     haloErsFill: $('haloErsFill'), haloBrakeFill: $('haloBrakeFill'), haloDeployFill: $('haloDeployFill'),
     haloThrottleFill: $('haloThrottleFill'), haloErsText: $('haloErsText'),
+    haloBoostPill: $('haloBoostPill'), haloBoostTxt: $('haloBoostTxt'), haloOvertakePill: $('haloOvertakePill'),
+    haloAeroPill: $('haloAeroPill'), haloAeroLabel: $('haloAeroLabel'), haloAeroLabel2: $('haloAeroLabel2'),
+    haloTurn: $('haloTurn'), haloTurnTotal: $('haloTurnTotal'),
+    deltaPanel: $('deltaPanel'), deltaHeader: $('deltaHeader'), deltaValue: $('deltaValue'), deltaMessage: $('deltaMessage'),
+    carCard: $('carCard'), ccFuelBox: $('ccFuelBox'), ccDmgBox: $('ccDmgBox'), ccFuel: $('ccFuel'),
+    ccDmg: [$('ccDmg1'), $('ccDmg2')], ccWear: { fl: $('ccFL'), fr: $('ccFR'), rl: $('ccRL'), rr: $('ccRR') },
+  };
+
+  // ---------- drawing without waste ----------
+  // The HUD is drawn again on every screen refresh, and nearly everything on it is the same as one frame before.
+  // These setters remember what each node shows and touch the page only when that changes, so a frame in which
+  // nothing moved costs no layout and no repaint of the window that sits over the game. Every write to a node
+  // goes through the same setter (edit mode too), so what is remembered is always what is on the page.
+  const setText = (n, v) => { v = v == null ? '' : String(v); if (n.__t !== v) { n.__t = v; n.textContent = v; } };
+  const setCls = (n, v) => { if (n.__c !== v) { n.__c = v; n.className = v; } };            // nodes whose class is set whole
+  const setOn = (n, cls, on) => { on = !!on; const k = '__k' + cls; if (n[k] !== on) { n[k] = on; n.classList.toggle(cls, on); } };
+  const setCss = (n, prop, v) => {
+    v = v == null ? '' : String(v);
+    const k = '__s' + prop;
+    if (n[k] === v) return;
+    n[k] = v;
+    if (prop[0] === '-') n.style.setProperty(prop, v); else n.style[prop] = v;
+  };
+  const setAttr = (n, name, v) => { v = String(v); const k = '__a' + name; if (n[k] !== v) { n[k] = v; n.setAttribute(name, v); } };
+  // a group's children, kept until they are replaced (the broadcast theme rebuilds the pedal bars and the gears)
+  const kids = (g) => {
+    let k = g.__kids;
+    if (!k || k.length !== g.childElementCount || k[0] !== g.firstElementChild) k = g.__kids = [...g.children];
+    return k;
   };
 
   const svgNs = 'http://www.w3.org/2000/svg';
@@ -522,8 +608,16 @@
     }
   }
 
-  const fmtGap = (ms) => {
+  // Race gaps as on the broadcast, in tenths ("+5.3", "+1:01.1"; cut, not rounded); timed sessions (precise)
+  // and the original theme keep the thousandths.
+  const THEMED = q.get('theme') !== 'original';
+  const fmtGap = (ms, precise) => {
     if (!ms || ms <= 0 || ms > 600000) return '';
+    if (THEMED && !precise) {
+      const t = Math.floor(ms / 100), m = Math.floor(t / 600), rest = t - m * 600;
+      const sec = Math.floor(rest / 10) + '.' + (rest % 10);
+      return m ? '+' + m + ':' + sec.padStart(4, '0') : '+' + sec;
+    }
     const s = ms / 1000;
     if (s >= 60) { const m = Math.floor(s / 60); return '+' + m + ':' + (s - m * 60).toFixed(3).padStart(6, '0'); }
     return '+' + s.toFixed(3);
@@ -535,6 +629,18 @@
     return Math.max(0, Math.floor((ref.totalDist - car.totalDist) / trackLen));
   };
   const fmtLapsDown = (n) => '+' + n + (n === 1 ? ' LAP' : ' LAPS');
+  // Compact tower: the leader and FOCUS_AROUND cars each side of the viewed car, instead of the whole field
+  // (22 rows cover the left edge of the screen from top to bottom). -> [{ c: car, i: its place in the list }]
+  const FOCUS_AROUND = 2;
+  function towerRows(list, viewIdx, compact) {
+    const all = list.map((c, i) => ({ c, i }));
+    const size = 2 * FOCUS_AROUND + 1;
+    if (!compact || list.length <= size + 1) return all;
+    const at = list.findIndex(c => c.idx === viewIdx);
+    if (at < 0) return all.slice(0, size + 1);
+    const from = Math.max(1, Math.min(at - FOCUS_AROUND, list.length - size));
+    return [all[0]].concat(all.slice(from, from + size));
+  }
   const fmtLap = (ms) => {
     if (!ms) return '';
     const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
@@ -549,8 +655,9 @@
   document.addEventListener('keydown', e => {
     if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     const key = e.key.toLowerCase();
-    if ({ h: 'all', t: 'tower', k: 'cards', f: 'flags', v: 'fastest', l: 'lap', o: 'onboard', g: 'halo' }[key])
-      action({ toggle: { h: 'all', t: 'tower', k: 'cards', f: 'flags', v: 'fastest', l: 'lap', o: 'onboard', g: 'halo' }[key] });
+    const hud = { h: 'all', t: 'tower', k: 'cards', f: 'flags', v: 'fastest', l: 'lap', o: 'onboard', g: 'halo',
+      c: 'car', r: 'compact' }[key];
+    if (hud) action({ toggle: hud });
     if (key === 'm') action({ cycleMode: true });
   });
 
@@ -578,25 +685,25 @@
   function fillCard(q, c, s, ref, now, race = false) {
     const live = c.curLap > 0 && (c.status === 1 || (race && c.status === 4 && c.pit === 0));
     const color = c.color || TEAM[c.team] || '#888';
-    q.el.style.setProperty('--tc', color);
-    q.pos.textContent = c.pos || '';
+    setCss(q.el, '--tc', color);
+    setText(q.pos, c.pos || '');
     const info = TEAM_INFO[c.team] || ['', '•'];
-    q.team.style.color = color;
+    setCss(q.team, 'color', color);
     if (q.team.dataset.team !== String(c.team)) {
       if (c.team === 229) q.team.innerHTML = AUDI_RINGS; else q.team.textContent = info[1];
       q.team.dataset.team = String(c.team);
     }
-    q.name.textContent = (c.name || c.code || '').toUpperCase();
+    setText(q.name, (c.name || c.code || '').toUpperCase());
     const t = TYRE[c.tyre];
-    q.tyre.textContent = t ? t[0] : '';
-    q.tyre.style.color = t ? t[1] : '';
+    setText(q.tyre, t ? t[0] : '');
+    setCss(q.tyre, 'color', t ? t[1] : '');
     if (!live) {   // not on a flying lap: show the state and the best lap
-      q.big.textContent = { 0: 'BOXES', 2: 'IN LAP', 3: 'OUT LAP', 4: 'ON TRACK' }[c.status] || 'BOXES';
-      q.big.className = 'qbig txt';
-      q.refTime.textContent = c.bestLap ? fmtLap(c.bestLap) : '';
-      q.refName.textContent = c.bestLap ? 'BEST LAP' : '';
-      q.bars.forEach(b => { b.className = ''; });
-      q.labels.forEach((l, j) => { l.textContent = 'S' + (j + 1); l.classList.remove('sel'); });
+      setText(q.big, { 0: 'BOXES', 2: 'IN LAP', 3: 'OUT LAP', 4: 'ON TRACK' }[c.status] || 'BOXES');
+      setCls(q.big, 'qbig txt');
+      setText(q.refTime, c.bestLap ? fmtLap(c.bestLap) : '');
+      setText(q.refName, c.bestLap ? 'BEST LAP' : '');
+      q.bars.forEach(b => { setCls(b, ''); });
+      q.labels.forEach((l, j) => { setText(l, 'S' + (j + 1)); setOn(l, 'sel', false); });
       return;
     }
     const states = race ? raceCardState : cardState;
@@ -609,24 +716,24 @@
       if (own > 0 && rt > 0) st.delta = own - rt;
     }
     const showDelta = now < st.until && st.delta !== null;
-    q.big.textContent = showDelta ? (st.delta < 0 ? '-' : '+') + (Math.abs(st.delta) / 1000).toFixed(3) : fmtTenth(c.curLap);
-    q.big.className = 'qbig' + (showDelta ? (st.delta < 0 ? ' good' : ' bad') : '');
+    setText(q.big, showDelta ? (st.delta < 0 ? '-' : '+') + (Math.abs(st.delta) / 1000).toFixed(3) : fmtTenth(c.curLap));
+    setCls(q.big, 'qbig' + (showDelta ? (st.delta < 0 ? ' good' : ' bad') : ''));
     const rtime = cumTime(ref, showDelta ? st.done : c.sector);
-    q.refTime.textContent = rtime ? fmtLap(rtime) : '';
-    q.refName.textContent = ref ? (ref.name || ref.code || '').toUpperCase() : '';
+    setText(q.refTime, rtime ? fmtLap(rtime) : '');
+    setText(q.refName, ref ? (ref.name || ref.code || '').toUpperCase() : '');
     const values = [c.s1, c.s2, 0], own = [c.bs1, c.bs2, c.bs3], glob = [s.best?.s1, s.best?.s2, s.best?.s3];
     q.bars.forEach((b, j) => {
-      b.className = j < c.sector ? sectorClass(values[j], own[j], glob[j]) : j === c.sector ? 'running' : '';
+      setCls(b, j < c.sector ? sectorClass(values[j], own[j], glob[j]) : j === c.sector ? 'running' : '');
     });
     q.labels.forEach((l, j) => {
       const sel = showDelta && j === st.done;
-      l.textContent = sel ? 'SECTOR ' + (j + 1) : 'S' + (j + 1);
-      l.classList.toggle('sel', sel);
+      setText(l, sel ? 'SECTOR ' + (j + 1) : 'S' + (j + 1));
+      setOn(l, 'sel', sel);
     });
   }
 
   function renderCards(s, list, limit, cut, show, edit) {
-    el.qCards.style.display = show ? 'flex' : 'none';
+    setCss(el.qCards, 'display', show ? 'flex' : 'none');
     if (!show) return;
     // the player's car always takes the first card; the other two are cars on a flying lap
     const mine = s.cars[s.viewCar ?? s.player];
@@ -637,9 +744,9 @@
     const now = Date.now();
     qcards.forEach((q, i) => {
       const c = flying[i];
-      q.el.classList.toggle('hide', !c);
+      setOn(q.el, 'hide', !c);
       if (!c) return;
-      q.el.classList.toggle('mine', c === mine);
+      setOn(q.el, 'mine', c === mine);
       fillCard(q, c, s, refFor(c, s, list, cut, true), now);
     });
   }
@@ -664,9 +771,9 @@
   function renderLapCard(s, list, cut, timed) {
     const mine = s.cars[s.player];
     const ok = mine && (mine.name || mine.pos);
-    lapCardView.el.classList.toggle('hide', !ok);
+    setOn(lapCardView.el, 'hide', !ok);
     if (!ok) return;
-    lapCardView.el.classList.add('mine');
+    setOn(lapCardView.el, 'mine', true);
     const now = Date.now();
     if (raceFinish.sessionUid !== s.sessionUid) {
       raceFinish.sessionUid = s.sessionUid; raceFinish.lapNum = 0; raceFinish.until = 0;
@@ -680,44 +787,43 @@
     }
     const finished = mine.completedLapNum > 0 && now < raceFinish.until;
     fillCard(lapCardView, mine, s, mine.bestLap ? mine : null, now, true);
-    lapCardView.refTime.textContent = mine.bestLap ? fmtLap(mine.bestLap) : '';
-    lapCardView.refName.textContent = mine.bestLap ? 'BEST LAP' : '';
+    setText(lapCardView.refTime, mine.bestLap ? fmtLap(mine.bestLap) : '');
+    setText(lapCardView.refName, mine.bestLap ? 'BEST LAP' : '');
     if (finished) {
-      lapCardView.big.textContent = fmtLap(mine.lastLap);
-      lapCardView.big.className = 'qbig';
+      setText(lapCardView.big, fmtLap(mine.lastLap));
+      setCls(lapCardView.big, 'qbig');
       mine.lastSectors.forEach((value, i) => {
-        lapCardView.bars[i].className = value > 0 ? sectorClass(value,
-          [mine.bs1, mine.bs2, mine.bs3][i], [s.best?.s1, s.best?.s2, s.best?.s3][i]) : '';
-        lapCardView.labels[i].textContent = 'S' + (i + 1);
-        lapCardView.labels[i].classList.remove('sel');
+        setCls(lapCardView.bars[i], value > 0 ? sectorClass(value,
+          [mine.bs1, mine.bs2, mine.bs3][i], [s.best?.s1, s.best?.s2, s.best?.s3][i]) : '');
+        setText(lapCardView.labels[i], 'S' + (i + 1));
+        setOn(lapCardView.labels[i], 'sel', false);
       });
     }
     const result = lapCardResult(mine, s, finished);
-    lapCardView.el.classList.remove('lap-yellow', 'lap-green', 'lap-purple');
-    if (result) lapCardView.el.classList.add('lap-' + result);
+    for (const k of ['yellow', 'green', 'purple']) setOn(lapCardView.el, 'lap-' + k, result === k);
   }
 
   function renderFlags(s, show, edit) {
     const kind = s.redFlag ? 'red' : s.safetyCar === 2 ? 'vsc' : s.safetyCar === 1 ? 'sc'
       : ((s.yellowZones || 0) > 0 || s.car?.fiaFlag === 3) ? 'yellow' : '';
     const bannerOn = !!kind && show;
-    el.raceBanner.className = bannerOn ? 'on ' + kind : '';
-    el.raceBannerTitle.textContent = kind === 'red' ? 'RED FLAG'
+    setCls(el.raceBanner, bannerOn ? 'on ' + kind : '');
+    setText(el.raceBannerTitle, kind === 'red' ? 'RED FLAG'
       : kind === 'vsc' ? 'VIRTUAL SAFETY CAR' : kind === 'sc' ? 'SAFETY CAR'
-      : kind === 'yellow' ? 'YELLOW FLAG' : '';
-    el.raceBannerMeta.textContent = kind === 'vsc' ? 'FIA · VSC · INCIDENT'
+      : kind === 'yellow' ? 'YELLOW FLAG' : '');
+    setText(el.raceBannerMeta, kind === 'vsc' ? 'FIA · VSC · INCIDENT'
       : kind === 'sc' ? 'FIA · SAFETY CAR DEPLOYED'
-      : kind === 'yellow' ? 'FIA · CAUTION' : '';
-    root.classList.toggle('red-flag', bannerOn && kind === 'red');
+      : kind === 'yellow' ? 'FIA · CAUTION' : '');
+    setOn(root, 'red-flag', bannerOn && kind === 'red');
 
     const delta = s.safetyDelta || {};
     const deltaOn = show && !s.redFlag && (s.safetyCar === 1 || s.safetyCar === 2)
       && delta.available === true && Number.isFinite(delta.seconds);
-    el.flags.style.display = deltaOn || edit ? 'flex' : 'none';
-    $('deltaPanel').className = deltaOn ? 'on ' + (delta.seconds >= 0 ? 'safe' : 'fast') : '';
-    $('deltaHeader').textContent = s.safetyCar === 2 ? 'VIRTUAL SAFETY CAR · DELTA' : 'SAFETY CAR · DELTA';
-    $('deltaValue').textContent = (delta.seconds >= 0 ? '+' : '−') + Math.abs(delta.seconds || 0).toFixed(3);
-    $('deltaMessage').textContent = delta.seconds >= 0 ? 'DELTA POSITIVE' : 'SLOW DOWN';
+    setCss(el.flags, 'display', deltaOn || edit ? 'flex' : 'none');
+    setCls($('deltaPanel'), deltaOn ? 'on ' + (delta.seconds >= 0 ? 'safe' : 'fast') : '');
+    setText($('deltaHeader'), s.safetyCar === 2 ? 'VIRTUAL SAFETY CAR · DELTA' : 'SAFETY CAR · DELTA');
+    setText($('deltaValue'), (delta.seconds >= 0 ? '+' : '−') + Math.abs(delta.seconds || 0).toFixed(3));
+    setText($('deltaMessage'), delta.seconds >= 0 ? 'DELTA POSITIVE' : 'SLOW DOWN');
   }
 
   // The fastest-lap banner and the SC / VSC delta panel both sit at the top centre. While both are on screen
@@ -733,20 +839,20 @@
       if (f.height && b.height && b.left < f.right && b.right > f.left && top < f.bottom + gap) push = Math.ceil(f.bottom + gap - top);
     }
     const value = push ? push + 'px' : '';
-    if (banner.style.marginTop !== value) banner.style.marginTop = value;
+    if (banner.style.marginTop !== value) setCss(banner, 'marginTop', value);
   }
 
   function renderFastest(s, show, edit) {
     const event = s.fastestLap;
     const active = !!event && Date.now() < event.expiresAt;
-    el.fastestLap.classList.toggle('on', show && active);
+    setOn(el.fastestLap, 'on', show && active);
     if (!active && !edit) return;
     const c = event && s.cars[event.idx];
     const surname = (c?.name || c?.code || 'DRIVER').toUpperCase();
     const key = surname.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    el.fastName.textContent = (FIRST_NAMES[key] ? FIRST_NAMES[key] + ' ' : '') + surname;
-    el.fastTime.textContent = event ? fmtLap(event.lapMs) : '1:00.000';
-    el.fastestLap.style.setProperty('--fast-color', c?.color || TEAM[c?.team] || '#e8ebef');
+    setText(el.fastName, (FIRST_NAMES[key] ? FIRST_NAMES[key] + ' ' : '') + surname);
+    setText(el.fastTime, event ? fmtLap(event.lapMs) : '1:00.000');
+    setCss(el.fastestLap, '--fast-color', c?.color || TEAM[c?.team] || '#e8ebef');
     if (el.fastLogo.dataset.team !== String(c?.team)) {
       if (c?.team === 229) el.fastLogo.innerHTML = AUDI_RINGS;
       else el.fastLogo.textContent = (TEAM_INFO[c?.team] || ['', ''])[1];
@@ -781,24 +887,24 @@
     const r = s.radio, now = Date.now();
     const live = !!(r && r.text && now < r.hideAt);
     const on = show && (live || edit);
-    el.radioCard.classList.toggle('on', on);
-    el.radioCard.classList.toggle('talking', on && live && now >= r.speakFrom && now < r.speakUntil);
+    setOn(el.radioCard, 'on', on);
+    setOn(el.radioCard, 'talking', on && live && now >= r.speakFrom && now < r.speakUntil);
     if (!on) return;
     const me = s.cars && s.cars[s.player];
     const team = me ? me.team : 255;
     const color = (me && me.color) || TEAM[team] || TEAM[team - 220] || '#e10600';
-    el.radioCard.style.setProperty('--rc-color', color);
+    setCss(el.radioCard, '--rc-color', color);
     const parts = String((me && (me.name || me.code)) || 'DRIVER').trim().split(/\s+/);
     const surname = parts[parts.length - 1].toUpperCase();
     const fit = surname + '|' + document.fonts.status;   // measured again once the web font is in
     if (el.radioName.dataset.fit !== fit) {
       el.radioName.dataset.fit = fit;
       el.radioName.textContent = surname;
-      el.radioName.style.fontSize = '';
+      setCss(el.radioName, 'fontSize', '');
       const over = el.radioName.scrollWidth / Math.max(1, el.radioName.clientWidth);   // long names fit the card
-      if (over > 1) el.radioName.style.fontSize = (1.54 / over).toFixed(3) + 'rem';
+      if (over > 1) setCss(el.radioName, 'fontSize', (1.54 / over).toFixed(3) + 'rem');
     }
-    el.radioNum.textContent = me && me.num ? me.num : '';
+    setText(el.radioNum, me && me.num ? me.num : '');
     if (el.radioLogo.dataset.team !== String(team)) {
       if (team === 229) el.radioLogo.innerHTML = AUDI_RINGS;
       else el.radioLogo.textContent = (TEAM_INFO[team] || ['', ''])[1];
@@ -814,46 +920,78 @@
       const span = Math.max(RADIO_TYPE_MIN_MS, Math.min(RADIO_TYPE_MAX_MS, (r.speakFrom || r.shownAt) - r.shownAt));
       n = Math.min(words.length, Math.ceil(words.length * Math.max(0, now - r.shownAt) / span));
     }
-    el.radioDriver.textContent = line.driver ? '"' + line.driver + '"' : '';
-    el.radioText.textContent = n ? '"' + words.slice(0, n).join(' ') + (n === words.length ? '"' : '') : '';
+    setText(el.radioDriver, line.driver ? '"' + line.driver + '"' : '');
+    setText(el.radioText, n ? '"' + words.slice(0, n).join(' ') + (n === words.length ? '"' : '') : '');
+  }
+
+  // F1 AI Race Engineer: car status card (practice and race). Tyre wear turns yellow from 40 % and red from
+  // 60 %; fuel is the laps in hand at the flag (race only); the damage box is there only while something is broken.
+  const DAMAGE_PARTS = [['wing', 'FRONT WING'], ['rearWing', 'REAR WING'], ['floor', 'FLOOR'], ['diffuser', 'DIFFUSER'], ['sidepod', 'SIDEPOD']];
+  function renderCar(s, show, race, edit) {
+    const h = s.health || {};
+    const on = show && !!h.wear;
+    setOn(el.carCard, 'on', on);
+    if (!on && !edit) return;
+    for (const [k, node] of Object.entries(el.ccWear)) {
+      const v = h.wear ? h.wear[k] : null;
+      setText(node, num(v) ? Math.round(v) : '–');
+      setCls(node, !num(v) ? '' : v >= 60 ? 'bad' : v >= 40 ? 'warn' : '');
+    }
+    const fuel = race && num(h.fuelLaps) ? h.fuelLaps : null;
+    setOn(el.ccFuelBox, 'off', fuel === null);
+    setText(el.ccFuel, fuel === null ? '–' : (fuel >= 0 ? '+' : '−') + Math.abs(fuel).toFixed(2));
+    setCls(el.ccFuel, fuel === null ? '' : fuel >= 0 ? 'good' : 'bad');
+    const d = h.damage || {};
+    const broken = DAMAGE_PARTS.filter(p => d[p[0]] > 0).sort((a, b) => d[b[0]] - d[a[0]]);
+    setOn(el.ccDmgBox, 'off', !broken.length);
+    el.ccDmg.forEach((node, i) => {
+      const p = broken[i];
+      setText(node, p ? p[1] + ' ' + d[p[0]] + '%' : '');
+      setCls(node, p && d[p[0]] >= 40 ? 'bad' : '');
+    });
   }
 
   function render(s) {
     const ui0 = s.ui || { all: true, tower: true, lap: true, onboard: false, halo: false, cards: true, flags: true, fastest: true, mode: 'auto' };
     const edit = !!ui0.edit;
     // in edit mode every HUD is shown so each one can be moved and resized
-    const ui = edit ? { ...ui0, all: true, tower: true, lap: true, onboard: true, halo: true, cards: true, flags: true, fastest: true, radio: true } : ui0;
+    const ui = edit ? { ...ui0, all: true, tower: true, lap: true, onboard: true, halo: true, cards: true, flags: true, fastest: true, radio: true, car: true } : ui0;
     const scales = s.hudScales || {};
-    root.style.setProperty('--tower-scale', scales.tower || 1);
-    root.style.setProperty('--onboard-scale', scales.onboard || 1);
-    root.style.setProperty('--flags-scale', scales.flags || 1);
-    root.style.setProperty('--fastest-scale', scales.fastest || 1);
-    root.style.setProperty('--lap-scale', scales.lap || 1);
-    root.style.setProperty('--cards-scale', scales.cards || 1);
-    root.style.setProperty('--radio-scale', scales.radio || 1);
-    for (const [id, node] of [['tower', el.left], ['lap', el.lapCard], ['onboard', el.onboardCard], ['cards', el.qCards], ['flags', el.flags], ['fastest', el.fastestLap], ['radio', el.radioCard]]) {
+    setCss(root, '--tower-scale', scales.tower || 1);
+    setCss(root, '--onboard-scale', scales.onboard || 1);
+    setCss(root, '--flags-scale', scales.flags || 1);
+    setCss(root, '--fastest-scale', scales.fastest || 1);
+    setCss(root, '--lap-scale', scales.lap || 1);
+    setCss(root, '--cards-scale', scales.cards || 1);
+    setCss(root, '--radio-scale', scales.radio || 1);
+    setCss(root, '--car-scale', scales.car || 1);
+    for (const [id, node] of [['tower', el.left], ['lap', el.lapCard], ['onboard', el.onboardCard], ['cards', el.qCards], ['flags', el.flags], ['fastest', el.fastestLap], ['radio', el.radioCard], ['car', el.carCard]]) {
       if (drag && drag.id === id) continue;
       const o = (s.hudOffsets || {})[id] || { dx: 0, dy: 0 };
-      node.style.setProperty('--dx', o.dx); node.style.setProperty('--dy', o.dy);
+      setCss(node, '--dx', o.dx); setCss(node, '--dy', o.dy);
     }
     const hasData = s.visible !== undefined ? !!s.visible : !!s.connected;
     // F1 AI Race Engineer: while the player sits in the garage or drives the pit lane, the overlay steps aside
     // (not while spectating another car, and never in edit mode)
     const inBox = ui.boxHide !== false && !!s.playerInBox && !s.spectating && !edit;
-    root.classList.toggle('live', (hasData || edit) && ui.all && !inBox);
-    el.left.style.display = ui.tower ? '' : 'none';
-    el.onboardCard.style.display = ui.onboard ? 'flex' : 'none';
-    el.haloGauge.style.display = ui.halo ? 'block' : 'none';
-    el.toast.textContent = ui.toast || '';
-    el.toast.classList.toggle('show', !!ui.toast && Date.now() < ui.toastUntil);
+    // ... and while the game is paused, so the pause menu and its screens are not covered
+    const pausedGame = ui.pauseHide !== false && !!s.gamePaused && !edit;
+    const live = (hasData || edit) && ui.all && !inBox && !pausedGame;
+    setOn(root, 'live', live);
+    setCss(el.left, 'display', ui.tower ? '' : 'none');
+    setCss(el.onboardCard, 'display', ui.onboard ? 'flex' : 'none');
+    setCss(el.haloGauge, 'display', ui.halo ? 'block' : 'none');
+    setText(el.toast, ui.toast || '');
+    setOn(el.toast, 'show', !!ui.toast && Date.now() < ui.toastUntil);
+    if (!live) return;   // nothing is on screen: the rest would be drawn for nobody
 
     // practice/quali (types 1-14 and time trial): sorted by best time. Race: by position.
     const timed = ui.mode === 'quali' || (ui.mode !== 'race' && ((s.sessionType >= 1 && s.sessionType <= 14) || s.sessionType === 18));
     // practice (FP1-3, one-shot practice): like a race, only the player's own lap card at the top right
     const practice = ui.mode !== 'quali' && ui.mode !== 'race' && s.sessionType >= 1 && s.sessionType <= 4;
-    el.lapCard.style.display = ui.lap && (!timed || practice || edit) ? 'block' : 'none';   // race / practice: only the player's card
-    root.classList.toggle('timed', timed);
-    el.brandEvent.textContent = s.isSprintRace ? 'SPRINT' : timed ? 'FIA Formula 1\nWorld Championship' : 'RACE';
+    setCss(el.lapCard, 'display', ui.lap && (!timed || practice || edit) ? 'block' : 'none');   // race / practice: only the player's card
+    setOn(root, 'timed', timed);
+    setText(el.brandEvent, s.isSprintRace ? 'SPRINT' : timed ? 'FIA Formula 1\nWorld Championship' : 'RACE');
     const limit = s.numActive > 0 ? s.numActive : s.cars.length;
     let list;
     if (timed) {
@@ -870,139 +1008,162 @@
       : s.sessionType === 6 || s.sessionType === 11 ? 10 : 0;
 
     const gapView = timed ? 'interval' : gapMode(ui.gapCycle !== false, Date.now());
-    tower.classList.toggle('gap-leader', gapView === 'leader');
-    rows.forEach((r, i) => {
-      const c = list[i];
-      r.el.classList.toggle('hidden', !c);
+    setOn(tower, 'gap-leader', gapView === 'leader');
+    const shown = towerRows(list, s.viewCar ?? s.player, !!ui.compact && !edit);
+    const placeOf = (c, i) => (timed ? i + 1 : c.pos);
+    const placeKey = s.sessionType + '|' + timed + '|' + list.length;
+    let moved = 0;
+    list.forEach((c, i) => { const was = lastPlace.get(c.idx); if (was !== undefined && was !== placeOf(c, i)) moved += 1; });
+    const showMoves = placeKey === lastPlaceKey && !edit && !s.redFlag && moved > 0 && moved <= 6;
+    rows.forEach((r, k) => {
+      const c = shown[k] && shown[k].c, i = c ? shown[k].i : -1;
+      setOn(r.el, 'hidden', !c);
       if (!c) return;
-      r.el.classList.toggle('me', c.idx === s.player);
-      r.el.classList.toggle('pit', !timed && c.pit > 0);
-      r.pos.textContent = timed ? i + 1 : c.pos;
+      if (showMoves) { const was = lastPlace.get(c.idx); if (was !== undefined && was !== placeOf(c, i)) moveRow(r, was - placeOf(c, i)); }
+      setOn(r.el, 'sep', k > 0 && i !== shown[k - 1].i + 1);
+      setOn(r.el, 'me', c.idx === s.player);
+      setOn(r.el, 'pit', !timed && c.pit > 0);
+      setText(r.pos, timed ? i + 1 : c.pos);
       const info = TEAM_INFO[c.team] || ['', '•'];
       if (r.team.dataset.team !== String(c.team)) {
         if (c.team === 229) r.team.innerHTML = AUDI_RINGS;
         else r.team.textContent = info[1];
         r.team.dataset.team = String(c.team);
       }
-      r.team.style.color = c.color || TEAM[c.team] || '#ddd';
-      r.team.classList.toggle('audi', c.team === 229);
-      r.code.textContent = s.redFlag && ui.flags ? (c.name || c.code) : c.code;
+      setCss(r.team, 'color', c.color || TEAM[c.team] || '#ddd');
+      setOn(r.team, 'audi', c.team === 229);
+      setText(r.code, s.redFlag && ui.flags ? (c.name || c.code) : c.code);
       if (timed) {
-        if (!c.bestLap) r.gap.textContent = c.status === 3 ? 'Out Lap' : '—';
-        else if (c.bestLap === leaderBest) r.gap.textContent = fmtLap(c.bestLap);
-        else r.gap.textContent = fmtGap(c.bestLap - leaderBest);
-        r.liveText.textContent = c.status === 1 ? fmtLap(c.curLap) : c.status === 3 ? 'OUT' : c.status === 2 ? 'IN' : 'BOX';
+        if (!c.bestLap) setText(r.gap, c.status === 3 ? 'Out Lap' : '—');
+        else if (c.bestLap === leaderBest) setText(r.gap, fmtLap(c.bestLap));
+        else setText(r.gap, fmtGap(c.bestLap - leaderBest, true));
+        setText(r.liveText, c.status === 1 ? fmtLap(c.curLap) : c.status === 3 ? 'OUT' : c.status === 2 ? 'IN' : 'BOX');
         const values = [c.s1, c.s2, 0], own = [c.bs1, c.bs2, c.bs3], global = [s.best?.s1, s.best?.s2, s.best?.s3];
-        r.dots.forEach((dot, j) => { dot.className = c.status === 1 && j === c.sector ? 'running'
-          : sectorClass(values[j], own[j], global[j]); });
-      } else if (c.result >= 4) r.gap.textContent = 'OUT';
-      else if (c.pit > 0) r.gap.textContent = 'PIT';
-      else if (c.pos === 1) r.gap.textContent = gapView === 'leader' ? 'Leader' : '—';
+        r.dots.forEach((dot, j) => { setCls(dot, c.status === 1 && j === c.sector ? 'running'
+          : sectorClass(values[j], own[j], global[j])); });
+      } else if (c.result >= 4) setText(r.gap, THEMED ? 'Out' : 'OUT');
+      else if (c.pit > 0) setText(r.gap, 'PIT');
+      else if (c.pos === 1) setText(r.gap, gapView === 'leader' ? 'Leader' : '—');
       else {
         const ref = gapView === 'leader' ? list[0] : list[i - 1];     // the leader, or the car one place ahead
         const down = ref && ref.pos === (gapView === 'leader' ? 1 : c.pos - 1) ? lapsDown(c, ref, s.trackLength) : 0;
-        r.gap.textContent = down ? fmtLapsDown(down) : fmtGap(gapView === 'leader' ? c.gapLeader : c.gapFront);
+        setText(r.gap, down ? fmtLapsDown(down) : fmtGap(gapView === 'leader' ? c.gapLeader : c.gapFront));
       }
-      if (!timed) { r.liveText.textContent = ''; r.dots.forEach(dot => { dot.className = ''; }); }
+      if (!timed) { setText(r.liveText, ''); r.dots.forEach(dot => { setCls(dot, ''); }); }
       const t = TYRE[c.tyre];
-      r.tyre.textContent = t ? t[0] : '';
-      r.tyre.style.borderColor = t ? t[1] : '#888';
-      r.tyre.style.color = timed && t ? t[1] : '';
-      r.age.textContent = t ? String(c.tyreAge) : '';
+      setText(r.tyre, t ? t[0] : '');
+      setCss(r.tyre, 'borderColor', t ? t[1] : '#888');
+      setCss(r.tyre, 'color', timed && t ? t[1] : '');
+      setText(r.age, t ? String(c.tyreAge) : '');
     });
 
-    const showBand = timed && cut > 0 && list.length > cut;
-    cutBand.classList.toggle('on', showBand);
-    if (showBand && rows[cut].el.previousElementSibling !== cutBand) tower.insertBefore(cutBand, rows[cut].el);
+    if (moved || placeKey !== lastPlaceKey || lastPlace.size !== list.length) {
+      lastPlace.clear();
+      list.forEach((c, i) => lastPlace.set(c.idx, placeOf(c, i)));
+      lastPlaceKey = placeKey;
+    }
+
+    // the elimination line sits above the first row in the drop zone (in the compact tower: only when rows on
+    // both sides of the line are on screen)
+    const cutAt = timed && cut > 0 ? shown.findIndex((e, k) => k > 0 && e.i >= cut && shown[k - 1].i < cut) : -1;
+    const showBand = cutAt > 0;
+    setOn(cutBand, 'on', showBand);
+    if (showBand && rows[cutAt].el.previousElementSibling !== cutBand) tower.insertBefore(cutBand, rows[cutAt].el);
     renderCards(s, list, limit, cut, timed && !practice && ui.cards, edit);   // qualifying / time trial only
     renderLapCard(s, list, cut, timed);
     renderFlags(s, ui.flags, edit);
     renderFastest(s, ui.fastest, edit);
     renderRadio(s, ui.radio !== false, edit);
+    renderCar(s, ui.car !== false && (!timed || practice), !timed, edit);
     keepFastestClear(edit);
 
     const me = s.cars[s.viewCar ?? s.player];
     if (me) {
       const label = SESSION[s.sessionType] || '';
-      el.lapTxt.textContent = timed ? (label + ' ' + countdown(s.sessionTimeLeft || 0))
-        : 'LAP ' + (me.lap || '—') + (s.totalLaps ? ' / ' + s.totalLaps : '');
-      el.lastTxt.textContent = timed ? 'BEST LAP' : gapView === 'leader' ? 'LEADER' : 'INTERVAL';
+      setText(el.lapTxt, timed ? (label + ' ' + countdown(s.sessionTimeLeft || 0))
+        : 'LAP ' + (me.lap || '—') + (s.totalLaps ? ' / ' + s.totalLaps : ''));
+      setText(el.lastTxt, timed ? 'BEST LAP' : gapView === 'leader' ? 'LEADER' : 'INTERVAL');
       const teamInfo = TEAM_INFO[me.team] || ['TEAM', '•'];
       const surname = (me.name || me.code || 'DRIVER').toUpperCase();
       const key = surname.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-      el.driverFirst.textContent = FIRST_NAMES[key] || '';
-      el.driverLast.textContent = surname;
-      el.driverTeamName.textContent = teamInfo[0];
+      setText(el.driverFirst, FIRST_NAMES[key] || '');
+      setText(el.driverLast, surname);
+      setText(el.driverTeamName, teamInfo[0]);
       if (el.driverLogo.dataset.team !== String(me.team)) {
         if (me.team === 229) el.driverLogo.innerHTML = AUDI_RINGS;
         else el.driverLogo.textContent = teamInfo[1];
         el.driverLogo.dataset.team = String(me.team);
       }
-      el.driverLogo.classList.toggle('audi', me.team === 229);
-      el.driverNumber.textContent = me.num || '—';
-      el.onboardCard.style.setProperty('--driver-color', me.color || TEAM[me.team] || '#e10600');
+      setOn(el.driverLogo, 'audi', me.team === 229);
+      setText(el.driverNumber, me.num || '—');
+      setCss(el.onboardCard, '--driver-color', me.color || TEAM[me.team] || '#e10600');
     }
 
     const car = s.car;
+    const haloLayout = (s.haloLayouts || {})[String(me?.team)] || (s.haloLayouts || {}).default || { x: 58, y: 58, scale: 1 };
+    if (!(drag && drag.id === 'halo')) { setCss(el.haloGauge, 'left', haloLayout.x + '%'); setCss(el.haloGauge, 'top', haloLayout.y + '%'); }
+    setCss(el.haloGauge, '--halo-scale', (haloLayout.scale || 1) * (scales.halo || 1));
+    if (!ui.halo) return;   // the halo instruments are off: nothing more to draw
     // ERS/battery: experimental (4 MJ scale from 2025; 2026 may differ)
     const pct = Math.max(0, Math.min(1, s.ers.store / 4000000));
-    const haloLayout = (s.haloLayouts || {})[String(me?.team)] || (s.haloLayouts || {}).default || { x: 58, y: 58, scale: 1 };
-    if (!(drag && drag.id === 'halo')) { el.haloGauge.style.left = haloLayout.x + '%'; el.haloGauge.style.top = haloLayout.y + '%'; }
-    el.haloGauge.style.setProperty('--halo-scale', (haloLayout.scale || 1) * (scales.halo || 1));
-    el.haloKm.textContent = car.speed;
-    el.haloMph.textContent = Math.round(car.speed * 0.621371);
+    setText(el.haloKm, car.speed);
+    setText(el.haloMph, Math.round(car.speed * 0.621371));
     const is26 = car.regulations2026 === 1;
     const boostActive = s.ers.mode === 3 && s.ers.store > 0;
     const batteryOk = s.ers.store > 4000000 * 0.03;
     const otActive = is26 && car.overtakeActive === 1;
     const otReady = is26 && car.overtakeAvailable === 1;
-    const setPill = (id, state, text) => { const g = $(id); g.dataset.state = state; return g; };
-    setPill('haloBoostPill', boostActive ? 'on' : batteryOk ? 'ready' : 'off');
-    $('haloBoostTxt').textContent = boostActive ? 'BOOST ON' : batteryOk ? 'BOOST READY' : 'BOOST EMPTY';
-    setPill('haloOvertakePill', otActive ? 'on' : otReady ? 'ready' : 'off');
-    el.haloOvertake.textContent = otActive ? 'OVERTAKE ON' : otReady ? 'OVERTAKE READY'
-      : is26 && car.overtakeActivationDistance > 0 ? 'OVERTAKE ' + car.overtakeActivationDistance + ' M' : 'OVERTAKE OFF';
+    const setPill = (g, state) => { if (g.__state !== state) { g.__state = state; g.dataset.state = state; } };
+    setPill(el.haloBoostPill, boostActive ? 'on' : batteryOk ? 'ready' : 'off');
+    setText(el.haloBoostTxt, boostActive ? 'BOOST ON' : batteryOk ? 'BOOST READY' : 'BOOST EMPTY');
+    setPill(el.haloOvertakePill, otActive ? 'on' : otReady ? 'ready' : 'off');
+    setText(el.haloOvertake, otActive ? 'OVERTAKE ON' : otReady ? 'OVERTAKE READY'
+      : is26 && car.overtakeActivationDistance > 0 ? 'OVERTAKE ' + car.overtakeActivationDistance + ' M' : 'OVERTAKE OFF');
     // 2026: active aero. 2025: DRS.
     let aeroState = 'off', aeroText = 'CLOSED';
     if (is26) {
-      $('haloAeroLabel').textContent = 'ACTIVE'; $('haloAeroLabel2').textContent = 'AERO';
+      setText(el.haloAeroLabel, 'ACTIVE'); setText(el.haloAeroLabel2, 'AERO');
       if (car.aeroMode === 1) { aeroState = 'on'; aeroText = 'OPEN'; }
       else if (car.aeroAvailable === 1) { aeroState = 'ready'; aeroText = 'READY'; }
       else if (car.aeroActivationDistance > 0) { aeroState = 'soon'; aeroText = 'IN ' + car.aeroActivationDistance + ' M'; }
     } else {
-      $('haloAeroLabel').textContent = 'DRS'; $('haloAeroLabel2').textContent = '';
+      setText(el.haloAeroLabel, 'DRS'); setText(el.haloAeroLabel2, '');
       if (car.drs === 1) { aeroState = 'on'; aeroText = 'OPEN'; }
       else if (car.drsAllowed === 1) { aeroState = 'ready'; aeroText = 'READY'; }
     }
-    setPill('haloAeroPill', aeroState); el.haloAero.textContent = aeroText;
-    el.haloRpm.textContent = (Math.round(car.rpm / 100) / 10).toFixed(1);
-    [...el.haloGears.children].forEach((node, i) => node.classList.toggle('active', i === car.gear));
-    el.haloErsFill.setAttribute('width', Math.round(pct * 44));
-    el.haloErsText.textContent = 'ERS ' + Math.round(pct * 100) + '%';
+    setPill(el.haloAeroPill, aeroState); setText(el.haloAero, aeroText);
+    setText(el.haloRpm, (Math.round(car.rpm / 100) / 10).toFixed(1));
+    const gears = kids(el.haloGears);
+    if (gears.gear !== car.gear) { gears.gear = car.gear; gears.forEach((node, i) => setOn(node, 'active', i === car.gear)); }
+    setAttr(el.haloErsFill, 'width', Math.round(pct * 44));
+    setText(el.haloErsText, 'ERS ' + Math.round(pct * 100) + '%');
     const brake = Number.isFinite(car.brake) ? Math.max(0, Math.min(1, car.brake)) : 0;
     const throttle = Number.isFinite(car.throttle) ? Math.max(0, Math.min(1, car.throttle)) : 0;
     const steer = Number.isFinite(car.steer) ? car.steer : 0;
     const turn = s.turn || {};
-    $('haloTurn').textContent = turn.n ? 'T' + turn.n : turn.status === 'learning' ? '…' : '—';
+    setText(el.haloTurn, turn.n ? 'T' + turn.n : turn.status === 'learning' ? '…' : '—');
     const turnDir = turn.n && (turn.dir === 'L' || turn.dir === 'R') ? turn.dir : '';   // corner direction (arrow)
-    if ($('haloTurn').dataset.dir !== turnDir) $('haloTurn').dataset.dir = turnDir;
-    $('haloTurnTotal').textContent = turn.n && turn.total ? '/' + turn.total : turn.status === 'learning' ? 'LEARNING' : '';
-    el.haloThrottleText.textContent = Math.round(throttle * 100) + '%';
-    el.haloBrakeText.textContent = Math.round(brake * 100) + '%';
-    el.haloDeployFill.setAttribute('width', boostActive ? 22 : 0);
-    for (const [group, value] of [[el.haloBrakeBars, brake], [el.haloThrottleBars, throttle]])
-      [...group.children].forEach((bar, i) => {
-        const fill = Math.max(0, Math.min(1, value * group.children.length - i));
-        bar.style.fill = fill > 0 ? bar.dataset.activeColor : '';
-        bar.style.fillOpacity = fill > 0 ? String(0.2 + 0.8 * fill) : '';
+    if (el.haloTurn.__dir !== turnDir) { el.haloTurn.__dir = turnDir; el.haloTurn.dataset.dir = turnDir; }
+    setText(el.haloTurnTotal, turn.n && turn.total ? '/' + turn.total : turn.status === 'learning' ? 'LEARNING' : '');
+    setText(el.haloThrottleText, Math.round(throttle * 100) + '%');
+    setText(el.haloBrakeText, Math.round(brake * 100) + '%');
+    setAttr(el.haloDeployFill, 'width', boostActive ? 22 : 0);
+    for (const [group, value] of [[el.haloBrakeBars, brake], [el.haloThrottleBars, throttle]]) {
+      const bars = kids(group);
+      bars.forEach((bar, i) => {
+        const fill = Math.max(0, Math.min(1, value * bars.length - i));
+        if (bar.__col === undefined) bar.__col = bar.dataset.activeColor || '';
+        setCss(bar, 'fill', fill > 0 ? bar.__col : '');
+        setCss(bar, 'fillOpacity', fill > 0 ? (0.2 + 0.8 * fill).toFixed(2) : '');
       });
+    }
   }
 
   // ---------- edit mode: move, resize and reset each HUD ----------
   const HUDS = { tower: el.left, lap: el.lapCard, onboard: el.onboardCard, cards: el.qCards, flags: el.flags,
-    fastest: el.fastestLap, halo: el.haloGauge, radio: el.radioCard };
+    fastest: el.fastestLap, halo: el.haloGauge, radio: el.radioCard, car: el.carCard };
   const SCALE_VAR = { tower: '--tower-scale', lap: '--lap-scale', onboard: '--onboard-scale', cards: '--cards-scale',
-    flags: '--flags-scale', fastest: '--fastest-scale', radio: '--radio-scale' };
+    flags: '--flags-scale', fastest: '--fastest-scale', radio: '--radio-scale', car: '--car-scale' };
   let latest = null;
   const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body) }).catch(() => {});
@@ -1016,8 +1177,8 @@
     return L[String(me && me.team)] || L.default || { x: 58, y: 58, scale: 1 };
   };
   function applyScale(id, sc) {
-    if (id === 'halo') el.haloGauge.style.setProperty('--halo-scale', (haloNow().scale || 1) * sc);
-    else root.style.setProperty(SCALE_VAR[id], sc);
+    if (id === 'halo') setCss(el.haloGauge, '--halo-scale', (haloNow().scale || 1) * sc);
+    else setCss(root, SCALE_VAR[id], sc);
   }
   function endDrag() { const d = drag; setTimeout(() => { if (drag === d) drag = null; }, 600); }
 
@@ -1050,10 +1211,10 @@
       const ddx = (e.clientX - drag.x0) / innerWidth * 100, ddy = (e.clientY - drag.y0) / innerHeight * 100;
       if (id === 'halo') {
         drag.cur = { x: clamp(drag.hl.x + ddx, 10, 90), y: clamp(drag.hl.y + ddy, 10, 85) };
-        node.style.left = drag.cur.x + '%'; node.style.top = drag.cur.y + '%';
+        setCss(node, 'left', drag.cur.x + '%'); setCss(node, 'top', drag.cur.y + '%');
       } else {
         drag.cur = { dx: drag.o.dx + ddx, dy: drag.o.dy + ddy };
-        node.style.setProperty('--dx', drag.cur.dx); node.style.setProperty('--dy', drag.cur.dy);
+        setCss(node, '--dx', drag.cur.dx); setCss(node, '--dy', drag.cur.dy);
       }
     });
     node.addEventListener('pointerup', () => {
@@ -1087,10 +1248,15 @@
   // The game sends 60 updates a second, but they reach this page with uneven spacing (UDP forwarding, the event
   // stream). Drawing each frame as it arrives makes speed, pedals, battery and the clocks step. Instead every
   // frame is kept with its time (sentAt, this PC's clock) and the HUD is drawn on every screen refresh for a
-  // moment SMOOTH_DELAY_MS in the past, interpolating the continuous values between the two frames around it.
+  // moment in the past, interpolating the continuous values between the two frames around it. How far in the
+  // past follows the data: a little more than the time between two car telemetry packets (state.carGap, measured
+  // by the server), so there are always two frames to draw between - about 27 ms when the game sends 60 times a
+  // second, 60 ms at 20 - instead of 50 ms whatever the rate. The less it is, the closer the HUD is to the game.
   // When the next frame is late, the values are predicted forward from the last two frames for a short while
   // (the lap and session clocks keep running at real time), then held.
-  const SMOOTH_DELAY_MS = 50;
+  const SMOOTH_MIN_MS = 22, SMOOTH_MAX_MS = 60;
+  let smoothDelay = 50;
+  const delayFor = (s) => Math.min(SMOOTH_MAX_MS, Math.max(SMOOTH_MIN_MS, (num(s.carGap) ? s.carGap : 40) * 1.25 + 6));
   const PREDICT_MS = 250;        // speed, pedals, battery, gaps: predicted at most this far past the last frame
   const CLOCK_PREDICT_MS = 1000; // lap timers and the session clock keep running this long without a frame
   const frames = [];             // [{ t, s }], oldest first
@@ -1139,8 +1305,9 @@
     return view;
   }
   function smoothView(now) {
-    const t = now - SMOOTH_DELAY_MS;
     const last = frames[frames.length - 1];
+    smoothDelay += (delayFor(last.s) - smoothDelay) * 0.05;   // eased: a change of rate never jumps the timeline
+    const t = now - smoothDelay;
     if (frames.length < 2) return last.s;
     if (t >= last.t) return blend(frames[frames.length - 2].s, last.s, 1, t - last.t);
     for (let i = frames.length - 1; i > 0; i--) {
@@ -1150,12 +1317,16 @@
     return frames[0].s;
   }
 
-  let frozen = null;
+  let frozen = null, sharedAt = 0;
   function connect() {
     const es = new EventSource('/events');
     es.onmessage = (e) => {
       try {
         const s = JSON.parse(e.data);
+        // the broadcast theme takes names, team colour and battery flow from these frames a few times a second
+        // (it used to open a second stream of its own and receive every frame twice)
+        const at = Date.now();
+        if (at - sharedAt >= 400) { sharedAt = at; window.dispatchEvent(new CustomEvent('overlay-state', { detail: s })); }
         const edit = !!(s.ui && s.ui.edit);
         document.body.classList.toggle('edit', edit);
         let view = s;
@@ -1173,12 +1344,24 @@
         while (frames.length > 8 || (frames.length > 2 && s.sentAt - frames[0].t > 1000)) frames.shift();
       } catch (_) {}
     };
-    es.onerror = () => { root.classList.remove('live'); frames.length = 0; };
+    es.onerror = () => { setOn(root, 'live', false); frames.length = 0; };
   }
-  function frame() {
+  // Drawn at most about 60 times a second: on a 120 / 144 / 240 Hz monitor every screen refresh would redraw
+  // the HUD two to four times as often, for numbers nobody can read that fast, on the GPU the game is using.
+  const MIN_FRAME_MS = 13;
+  const PROBE = q.has('probe');
+  let drawnAt = 0;
+  function frame(ts) {
     requestAnimationFrame(frame);
-    if (!frames.length) return;
-    try { render(smoothView(Date.now())); } catch (_) {}
+    if (!frames.length || ts - drawnAt < MIN_FRAME_MS) return;
+    drawnAt = ts;
+    try {
+      const view = smoothView(Date.now());
+      render(view);
+      // ?probe: what was just drawn and the newest frame received, for latency measurements (tools only)
+      if (PROBE) window.__probe = { at: Date.now(), delay: smoothDelay, rpm: view.car && view.car.rpm, gear: view.car && view.car.gear,
+        newestRpm: frames[frames.length - 1].s.car.rpm, newestAt: frames[frames.length - 1].t };
+    } catch (_) {}
   }
   requestAnimationFrame(frame);
   connect();

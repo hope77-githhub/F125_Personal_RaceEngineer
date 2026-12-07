@@ -15,22 +15,9 @@
   }).observe(tower, { subtree: true, attributes: true, attributeFilter: ['style'] });
   tower.querySelectorAll('.tyre').forEach(syncTyre);
 
-  // interval like the broadcast: one decimal ("+5.3", "+1:01.1"), "Out" for retired cars
-  const fmtGap = (el) => {
-    const t = el.textContent;
-    let m = /^([+-])(\d+)\.(\d)\d{2,}$/.exec(t);
-    if (m) { el.textContent = m[1] + m[2] + '.' + m[3]; return; }
-    m = /^([+-])(\d+):(\d{2})\.(\d)\d{2,}$/.exec(t);
-    if (m) { el.textContent = m[1] + m[2] + ':' + m[3] + '.' + m[4]; return; }
-    if (t === 'OUT') el.textContent = 'Out';
-  };
-  new MutationObserver((muts) => {
-    for (const m of muts) {
-      const el = m.target.nodeType === 3 ? m.target.parentElement : m.target;
-      if (el && el.classList && el.classList.contains('gap')) fmtGap(el);
-    }
-  }).observe(tower, { subtree: true, childList: true, characterData: true });
-  tower.querySelectorAll('.gap').forEach(fmtGap);
+  // The race gaps in tenths ("+5.3", "+1:01.1") and "Out" for retired cars are written that way by overlay.html
+  // itself (fmtGap). They used to be rewritten here after every frame, which made the whole tower lay out again
+  // on each screen refresh.
 
   // race header like the broadcast: logo + "FIA Formula 1 World Championship" (sprint keeps SPRINT)
   const ev = document.getElementById('brandEvent');
@@ -508,15 +495,13 @@
       if (layer.getAttribute('data-ers') !== st) layer.setAttribute('data-ers', st);
     };
     layer.setAttribute('data-ers', 'off');
-    // names: the overlay's own state stream (pos + surname of the viewed car and the car ahead)
+    // names: from the overlay's state frames (pos + surname of the viewed car and the car ahead). overlay.html
+    // hands a frame over every 0.4 s ('overlay-state'), so the stream is opened and parsed only once.
     try {
-      let last = 0;
-      const es = new EventSource('/events');
-      es.onmessage = (e) => {
+      window.addEventListener('overlay-state', (e) => {
         const now = Date.now();
-        if (now - last < 400) return;
-        last = now;
-        const s = JSON.parse(e.data);
+        const s = e.detail;
+        if (!s) return;
         const cars = (s.cars || []).filter(Boolean);
         const me = cars.find((c) => c.idx === (s.viewCar ?? s.player));
         const front = me && me.pos > 1 && cars.find((c) => c.pos === me.pos - 1);
@@ -527,7 +512,7 @@
         if (tc && layer.style.getPropertyValue('--rf-team') !== tc) layer.style.setProperty('--rf-team', tc);
         if (s.car) setRpmMax(s.car.maxRpm);
         if (s.ers) ersFlow(s.ers.store, now);
-      };
+      });
     } catch (_) { /* no names: fine */ }
   })();
 

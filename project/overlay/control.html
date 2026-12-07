@@ -21,10 +21,13 @@ select{font:inherit;background:#24252c;color:white;border:1px solid #555;padding
   <button data-toggle="fastest" data-label="Fastest lap">Fastest lap</button>
   <button data-toggle="lap" data-label="My lap card (practice / race)">My lap card (practice / race)</button>
   <button data-toggle="radio" data-label="Team radio card (while the engineer talks)">Team radio card (while the engineer talks)</button>
+  <button data-toggle="car" data-label="Car status card (tyre wear, fuel, damage)">Car status card (tyre wear, fuel, damage)</button>
+  <button data-toggle="compact" data-label="Compact tower (leader + the cars around me)">Compact tower (leader + the cars around me)</button>
   <button data-toggle="boxHide" data-label="Hide while I am in the box (garage / pit lane)">Hide while I am in the box (garage / pit lane)</button>
+  <button data-toggle="pauseHide" data-label="Hide while the game is paused">Hide while the game is paused</button>
   <button data-toggle="gapCycle" data-label="Race tower: switch interval / leader gap every 5 s">Race tower: switch interval / leader gap every 5 s</button>
 </div>
-<small>● on · ○ off. Hotkeys: Ctrl+Alt+H (all), T, K, G, O, F, V, L.</small>
+<small>● on · ○ off. Hotkeys: Ctrl+Alt+H (all), T, K, G, O, F, V, L, C (car status), R (compact tower).</small>
 </fieldset>
 <fieldset><legend>Mode and edit</legend>
 <div id="modes"><button data-mode="auto">Automatic</button><button data-mode="quali">Qualifying</button><button data-mode="race">Race</button></div>
@@ -49,6 +52,7 @@ select{font:inherit;background:#24252c;color:white;border:1px solid #555;padding
   <label><span>Lap cards</span><input id="sizeCards" type="range" min="0.3" max="3" step="0.05"><output id="sizeCardsValue"></output></label>
   <label><span>My lap card</span><input id="sizeLap" type="range" min="0.3" max="3" step="0.05"><output id="sizeLapValue"></output></label>
   <label><span>Team radio</span><input id="sizeRadio" type="range" min="0.3" max="3" step="0.05"><output id="sizeRadioValue"></output></label>
+  <label><span>Car status</span><input id="sizeCar" type="range" min="0.3" max="3" step="0.05"><output id="sizeCarValue"></output></label>
   <small>These sizes apply at any resolution and are saved. The overall halo size multiplies the team size above. 1× is the original size.</small>
 </fieldset>
 <p id="status">Connecting...</p><small>Keep this page open in the browser. The hotkeys also work while the game window has focus.</small>
@@ -62,7 +66,7 @@ document.addEventListener('click', async e => {
 const events = new EventSource('/events');
 let latestState = null, loadedProfile = '';
 const sliderIds = ['haloX', 'haloY', 'haloScale'];
-const scaleControls = { tower: 'sizeTower', onboard: 'sizeOnboard', halo: 'sizeHalo', flags: 'sizeFlags', fastest: 'sizeFastest', lap: 'sizeLap', cards: 'sizeCards', radio: 'sizeRadio' };
+const scaleControls = { tower: 'sizeTower', onboard: 'sizeOnboard', halo: 'sizeHalo', flags: 'sizeFlags', fastest: 'sizeFastest', lap: 'sizeLap', cards: 'sizeCards', radio: 'sizeRadio', car: 'sizeCar' };
 const scalePending = new Set();
 function profileKey() { return document.getElementById('profile').value === 'default' ? 'default'
   : String(latestState?.cars[latestState.viewCar ?? latestState.player]?.team ?? 'default').replace(/^255$/, 'default'); }
@@ -121,7 +125,8 @@ for (const [component, id] of Object.entries(scaleControls)) {
 events.onmessage = e => { const s = JSON.parse(e.data), u = s.ui;
   latestState = s; loadProfile(); loadScales();
   document.getElementById('status').textContent = (s.connected ? 'Game connected' : s.paused ? 'Game paused (data frozen)' : 'No game data (start a session with UDP telemetry on)')
-    + (s.connected && u.boxHide && s.playerInBox && !s.spectating ? ' · hidden: you are in the box' : '');
+    + (s.connected && u.boxHide && s.playerInBox && !s.spectating ? ' · hidden: you are in the box' : '')
+    + (s.connected && u.pauseHide && s.gamePaused ? ' · hidden: the game is paused' : '');
   for (const btn of document.querySelectorAll('#toggles button')) {
     const on = !!u[btn.dataset.toggle];
     btn.textContent = (on ? '● ' : '○ ') + btn.dataset.label; btn.classList.toggle('on', on); btn.classList.toggle('off', !on);
