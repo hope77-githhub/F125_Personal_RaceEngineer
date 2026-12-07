@@ -3,151 +3,63 @@ import './styles/design-system.css';
 import CornerMapModal from './CornerMapModal';
 import SetupAnalysisCard from './SetupAnalysisCard';
 import QaPage from './QaPage';
+import { Switch, Segmented, Help } from './ui';
+import LapSummary from './LapSummary';
+import LapCompare from './LapCompare';
+import LiveDelta from './LiveDelta';
+import StintForecast from './StintForecast';
+import { createStreamStore } from './streamStore';
 
 const i18n = {
   en: {
-    title: "F1 AI Race Engineer",
-    subtitle: "Institutional-grade telemetry, corner-by-corner kinematics, and real-time race strategy.",
-    sessionSetup: "Session Configuration",
-    udpPort: "UDP Telemetry Port (Local)",
-    udpDesc: "Match the UDP port number configured in F1 26 Telemetry Settings (Default: 20777).",
-    updateRate: "Telemetry Sampling Rate",
-    updateDesc: "Controls backend packet parsing and WebSocket broadcast frequency.",
-    units: "Measurement Units",
-    unitsDesc: "Select display units for speed and temperature.",
-    tts: "AI Engineer Voice (TTS)",
-    ttsDesc: "Your race engineer debriefs your laps (which turn cost the time and why), calls tyres, pit stops and gaps, gives setup advice in practice and answers your questions.",
-    comingSoon: "coming soon",
-    radioPlanTitle: "What the engineer calls, by session",
-    radioPlan: [
-      "Practice: car and pace - a lap debrief when a lap loses a lot (which turn and why), your timesheet position on a new best, setup advice, long-run tyre life",
-      "Qualifying: after every push lap - how far off your best, which sector and turn cost the time and why, and which turn to focus on",
-      "Race: setup brief and formation lap, how the start went, places won and lost, gaps ahead and behind with the trend, the tyres of the cars around you, attack / defend calls, backmarkers, pit window, box calls and where you rejoin, the out lap, tyre wear and strategy, the turn behind a slow lap",
-      "Race incidents: safety car and VSC with the pit decision, yellow / blue / red flags, track limits and penalties (yours and your rivals'), a spin, contact and damage, fuel, battery, tyre temperatures, rain, laps to go, the chequered flag",
-      "Practice and qualifying also get: flags, time left in the session, rain, damage, and in Q1 / Q2 where you stand against the cut",
-      "Any session: ask questions from \"Ask the engineer\" on the dashboard",
-    ],
-    persona: "Engineer Persona",
-    overlay: "TV Overlay (broadcast graphics over the game)",
-    overlayDesc: "Timing tower, lap cards and the TV-pod halo on top of the game. When ON it appears by itself as soon as the game sends telemetry (nothing shows before that). Game must be in borderless / windowed-fullscreen. Needs Node.js; the overlay window is a one-time download (Electron, ~370 MB).",
-    language: "Display Language",
-    languageDesc: "Choose the interface language for the telemetry dashboard.",
-    connect: "Connect & Start Session",
-    modeTitle: "Connection mode",
-    liveDesc: "Live telemetry from F1 25 (UDP): dashboard, lap analysis and the engineer radio.",
-    tabSetup: "Session setup",
-    tabQa: "QA test",
-    startLive: "🔴 Start LIVE (connect to the game)",
-    startReplay: "▶ Start replay",
-    vsAhead: "vs Ahead",
-    vsLeader: "vs Leader",
+    vsAhead: "vs ahead",
+    vsLeader: "vs leader",
     whiteLine: "*Vertical marker indicates {compLabelEng}'s input",
-    sectorAnalysis: "Sector Analysis",
+    sectorAnalysis: "Sectors",
     sectorHistory: "Official Sector History",
     sectorComparison: "Sector Delta Comparison",
-    circuitMap: "Interactive Circuit Map",
+    circuitMap: "Circuit map",
     sector1Start: "Sector 1",
     sector2Start: "Sector 2",
     sector3Start: "Sector 3",
-    cornerAnalysis: "Corner Analysis",
-    cornerTelemetryTitle: "Corner-by-Corner Telemetry",
-    selectLapPrompt: "Click any lap to inspect corner-by-corner telemetry",
-    useRawReplay: "Recorded Telemetry Replay",
-    useRawReplayDesc: "Simulate and analyze accumulated circuit lap telemetry from backend /data.",
-    keepRec: "Keep recordings",
-    keepRecOff: "OFF: a session's recording (about 200 MB) is deleted when the next session starts and when the app closes.",
-    keepRecOn: "ON: recordings stay on disk so you can replay them.",
-    keepRecDisk: "On disk now",
-    replayCircuit: "Circuit Dataset",
-    replayNone: "No recorded sessions",
-    replayNoneHint: "Nothing to replay yet: recordings are deleted when a session ends. Turn \"Keep recordings\" ON below and drive in LIVE; that session can then be replayed.",
-    replayLap: "Target Lap",
-    replaySession: "Session",
-    replaySpeed: "Playback Speed",
-    replayAllLaps: "All Completed Laps (Sequential)",
+    cornerAnalysis: "Corners",
+    cornerTelemetryTitle: "Corner telemetry",
     replayModeBadge: "REPLAY",
-    switchLive: "Game detected · switch to LIVE for the engineer radio",
+    switchLive: "Game detected · switch to LIVE",
     toLive: "Switch to LIVE",
+    waitTitle: "Waiting for data",
     backToSetup: "Back to setup",
-    waitLiveHint: "Start a session in F1 25 with UDP telemetry on (port {port}); the dashboard connects by itself. The engineer radio runs in LIVE mode.",
-    waitReplayHint: "Nothing to replay: recordings are deleted when a session ends unless \"Keep recordings\" is ON. The engineer radio for your own driving runs in LIVE mode.",
-    radioTitle: "Red Bull Engineer Team Radio",
-    radioActive: "RADIO ACTIVE",
-    radioTestConsole: "Engineer Radio Test Console (TTS/Voice Tester)",
-    radioTestDesc: "Click any button to test the Red Bull engineer's pit-wall voice clips and verify telemetry sync.",
+    waitLiveHint: "Turn on UDP telemetry in the game settings (port {port}) and start a session.",
+    waitReplayHint: "Nothing to replay. Turn on \"Keep recordings\" and drive in LIVE.",
+    radioTitle: "Team radio",
+    radioActive: "ON AIR",
+    radioTestConsole: "Radio test",
     autoRadio: "Auto Radio",
     stopRadio: "Stop Radio",
   },
   ko: {
-    title: "F1 AI 레이스 엔지니어",
-    subtitle: "정밀 UDP 텔레메트리 파싱, 코너별 주행 역학 분석 및 실시간 레이스 전략 대시보드",
-    sessionSetup: "세션 환경 설정",
-    udpPort: "UDP 포트 (로컬)",
-    udpDesc: "F1 26 게임 내 Telemetry 설정의 UDP Port 번호와 일치시켜 주세요. (기본값: 20777)",
-    updateRate: "데이터 갱신 주기",
-    updateDesc: "백엔드 파싱 및 프론트엔드 전송 주기를 결정합니다.",
-    units: "측정 단위",
-    unitsDesc: "표시할 속도 및 온도 단위를 선택합니다. (Metric / Imperial)",
-    tts: "AI 엔지니어 음성 브리핑 (TTS)",
-    ttsDesc: "레이스 엔지니어가 랩을 디브리프하고(어느 코너에서 왜 시간을 잃었는지), 타이어·피트·앞차 갭을 무전하며, 프랙티스에서는 셋업을 조언하고 질문에 답합니다.",
-    comingSoon: "준비 중",
-    radioPlanTitle: "세션별 엔지니어 무전",
-    radioPlan: [
-      "프랙티스: 차량·페이스 중심 - 랩에서 시간을 많이 잃으면 어느 코너에서 왜 잃었는지, 베스트 랩이면 타임시트 순위, 셋업 조언, 롱런 타이어 수명",
-      "퀄리파잉: 푸시 랩마다 - 베스트보다 몇 초 느렸는지, 어느 섹터·코너에서 왜 잃었는지, 어느 코너에 집중할지",
-      "레이스: 셋업 브리핑·포메이션 랩, 출발 결과, 순위 변동, 앞·뒤차 갭과 추세, 주변 차의 타이어, 공격·방어 조언, 백마커, 피트 윈도우·피트인 콜·복귀 순위, 아웃랩, 타이어 마모·전략, 느려진 랩의 원인 코너",
-      "레이스 돌발 상황: 세이프티카·VSC(피트 판단 포함), 옐로·블루·레드 플래그, 트랙 리밋·페널티(내 차와 상대 차), 스핀, 접촉·손상, 연료, 배터리, 타이어 온도, 비, 남은 랩, 체커 플래그",
-      "프랙티스·퀄리파잉 공통: 깃발, 세션 남은 시간, 비, 손상. Q1·Q2에서는 컷 통과 여부",
-      "모든 세션: 대시보드의 '엔지니어에게 질문'에서 질문 가능",
-    ],
-    persona: "엔지니어 페르소나 선택",
-    overlay: "TV 오버레이 (게임 위 중계 그래픽)",
-    overlayDesc: "타이밍 타워, 랩 카드, TV-pod 할로 계기판을 게임 화면 위에 띄워요. ON이면 게임이 텔레메트리를 보내는 순간 자동으로 나타나요(그 전에는 아무것도 표시되지 않아요). 게임은 '창 모드(전체 화면)'여야 하고 Node.js가 필요해요. 오버레이 창은 처음 한 번만 내려받아요(Electron, 약 370MB).",
-    language: "언어 (Language)",
-    languageDesc: "대시보드 표시 언어를 선택합니다.",
-    connect: "세션 연결 및 시작",
-    modeTitle: "연결 모드",
-    liveDesc: "F1 25가 보내는 실시간 텔레메트리(UDP)로 대시보드·랩 분석·엔지니어 무전을 써요.",
-    tabSetup: "세션 설정",
-    tabQa: "QA 테스트",
-    startLive: "🔴 LIVE 시작 (게임 연결)",
-    startReplay: "▶ 리플레이 시작",
-    vsAhead: "vs 앞차 (Ahead)",
-    vsLeader: "vs 선두 (Leader)",
+    vsAhead: "vs 앞차",
+    vsLeader: "vs 선두",
     whiteLine: "*수직 마커: {compLabelEng} 조작량 기준선",
-    sectorAnalysis: "섹터 분석 (Sector Analysis)",
+    sectorAnalysis: "섹터 분석",
     sectorHistory: "랩별 공식 섹터 기록",
     sectorComparison: "경쟁차 섹터 델타 비교",
-    circuitMap: "서킷 맵 & 코너 포인트 (Circuit Map)",
+    circuitMap: "서킷 맵",
     sector1Start: "섹터 1",
     sector2Start: "섹터 2",
     sector3Start: "섹터 3",
-    cornerAnalysis: "코너별 정밀 분석 (Corner Analysis)",
-    cornerTelemetryTitle: "코너별 상세 텔레메트리",
-    selectLapPrompt: "랩을 클릭하면 해당 랩의 코너별 상세 텔레메트리를 확인할 수 있습니다",
-    useRawReplay: "Raw Data 리플레이 모드",
-    useRawReplayDesc: "백엔드 /data에 기록된 서킷별 랩 주행 데이터를 불러와 시뮬레이션 및 코너 분석을 수행합니다.",
-    keepRec: "녹화 보관",
-    keepRecOff: "OFF: 다음 세션이 시작되거나 앱을 끄면 그 세션 녹화(약 200MB)를 자동으로 지워요.",
-    keepRecOn: "ON: 리플레이로 다시 볼 수 있게 녹화를 남겨 둬요.",
-    keepRecDisk: "현재 녹화 용량",
-    replayCircuit: "리플레이 서킷 선택",
-    replayNone: "녹화된 세션 없음",
-    replayNoneHint: "리플레이할 녹화가 없어요. 세션이 끝나면 녹화가 지워지기 때문이에요. 아래 '녹화 보관'을 ON으로 하고 LIVE로 주행하면 그 세션을 리플레이할 수 있어요.",
-    replayLap: "재생할 랩",
-    replaySession: "리플레이 세션",
-    replaySpeed: "재생 배속",
-    replayAllLaps: "전체 완주 랩 순차 재생 (권장)",
+    cornerAnalysis: "코너 분석",
+    cornerTelemetryTitle: "코너 텔레메트리",
     replayModeBadge: "리플레이",
-    switchLive: "게임 감지됨 · 엔지니어 무전은 LIVE로 전환",
+    switchLive: "게임 감지됨 · LIVE로 전환",
     toLive: "LIVE로 전환",
+    waitTitle: "연결 대기 중",
     backToSetup: "설정으로",
-    waitLiveHint: "F1 25에서 UDP 텔레메트리(포트 {port})를 켜고 세션을 시작하면 자동으로 연결돼요. 엔지니어 무전은 LIVE 모드에서 나와요.",
-    waitReplayHint: "리플레이할 녹화가 없어요. '녹화 보관'이 OFF면 세션이 끝날 때 녹화가 지워져요. 직접 주행할 때의 엔지니어 무전은 LIVE 모드에서 나와요.",
-    radioTitle: "레드불 엔지니어 팀 라디오",
-    radioActive: "무전 송출 중 (RADIO ACTIVE)",
-    radioTestConsole: "엔지니어 보이스 테스트 콘솔 (Voice/TTS Tester)",
-    radioTestDesc: "각 버튼을 클릭하여 레드불 엔지니어의 무전 음성과 대시보드 싱크를 테스트하세요.",
+    waitLiveHint: "게임 설정에서 UDP 텔레메트리를 켜고(포트 {port}) 세션을 시작하세요.",
+    waitReplayHint: "리플레이할 녹화가 없어요. '녹화 저장'을 켜고 LIVE로 주행하세요.",
+    radioTitle: "팀 라디오",
+    radioActive: "무전 중",
+    radioTestConsole: "무전 테스트",
     autoRadio: "자동 무전 브리핑",
     stopRadio: "무전 중지",
   },
@@ -1173,6 +1085,14 @@ function TvOverlayButton({ tv, language }) {
   );
 }
 
+// Dashboard sections. Everything used to sit on one long page; each tab now shows one topic.
+const DASH_TABS = [
+  { id: 'live', ko: ['라이브'], en: ['Live'] },
+  { id: 'laps', ko: ['랩 분석'], en: ['Laps'] },
+  { id: 'track', ko: ['서킷 맵'], en: ['Track'] },
+  { id: 'car', ko: ['차량'], en: ['Car'] },
+];
+
 function Dashboard({ settings, setSettings, onExit }) {
   const t = i18n[settings.language || 'ko'];
   const [data, setData] = useState(null);
@@ -1211,9 +1131,17 @@ function Dashboard({ settings, setSettings, onExit }) {
   const [connected, setConnected] = useState(false);
   const [selectedPlayerId, setSelectedPlayerId] = useState(null);
   const [selectedLapId, setSelectedLapId] = useState(null);
+  // one topic on screen at a time (DASH_TABS): live / laps / track / car
+  const [view, setViewState] = useState(() => {
+    try { const v = localStorage.getItem('dash_view'); return DASH_TABS.some((x) => x.id === v) ? v : 'live'; } catch (_) { return 'live'; }
+  });
+  const setView = (v) => { setViewState(v); try { localStorage.setItem('dash_view', v); } catch (_) {} };
+  const dashLang = settings.language === 'en' ? 'en' : 'ko';
+  const L = (ko, en) => (dashLang === 'ko' ? ko : en);
+  const dirName = (v) => (dashLang !== 'ko' ? v : v === 'Right' ? '우' : v === 'Left' ? '좌' : v);
   const [comparisonMode, setComparisonMode] = useState('ahead');
   const [selectedMapPoint, setSelectedMapPoint] = useState(0);
-  const [showTelemetryBars, setShowTelemetryBars] = useState(true);
+  const [showTelemetryBars, setShowTelemetryBars] = useState(false);   // corner cards: folded, the matrix below is the main view
 
   // Track whether initial lap auto-selection has occurred so WebSocket frames never overwrite user clicks
   const hasAutoSelectedLapRef = useRef(false);
@@ -1232,6 +1160,18 @@ function Dashboard({ settings, setSettings, onExit }) {
   const activePlayerId =
     selectedPlayerId || (defaultPlayer ? defaultPlayer.id : 'p_0');
 
+  // The backend sends the heavy detail (laps, traces, corners, setup) only for the driver's car and the car on
+  // screen, so it is told which car that is: now, and again whenever the socket (re)connects.
+  const wsRef = useRef(null);
+  const focusId =
+    (data?.players?.find((p) => p.id === activePlayerId) || data?.players?.[0])?.id || null;
+  const focusRef = useRef(null);
+  focusRef.current = focusId;
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (focusId && ws && ws.readyState === 1) ws.send(JSON.stringify({ focus: focusId }));
+  }, [focusId, connected]);
+
   useEffect(() => {
     let wsUrl = `ws://localhost:8080/ws?port=${settings.port}&rate=${settings.updateRate}&units=${settings.units}&replay=${settings.useRawReplay}`;
     if (settings.useRawReplay) {
@@ -1243,20 +1183,37 @@ function Dashboard({ settings, setSettings, onExit }) {
     let ws = null;
     let disposed = false;
     let retryTimer = null;
+    // While the window is hidden (the driver is in the game on the same screen) nobody reads the numbers: the
+    // backend is asked for 10 messages a second instead of 60 and the page redraws twice a second. Every
+    // message is still read for the engineer's radio calls, so the radio is never late.
+    let lastDrawAt = 0;
+    const tellVisibility = () => {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ hidden: document.hidden }));
+    };
+    document.addEventListener('visibilitychange', tellVisibility);
     const connect = () => {
     ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+    const store = createStreamStore();   // a new connection starts from nothing: the backend sends everything once
 
     ws.onopen = () => {
       setConnected(true);
+      if (focusRef.current) ws.send(JSON.stringify({ focus: focusRef.current }));
+      if (document.hidden) tellVisibility();
     };
 
     ws.onmessage = (event) => {
       try {
-        const parsedData = JSON.parse(event.data);
-        if (parsedData.status === 'waiting_for_data') {
+        const message = JSON.parse(event.data);
+        if (message.status === 'waiting_for_data') {
           return;
         }
-        setData(parsedData);
+        const parsedData = store.apply(message);
+        const nowMs = performance.now();
+        if (!document.hidden || nowMs - lastDrawAt > 500) {
+          lastDrawAt = nowMs;
+          setData(parsedData);
+        }
 
         if (parsedData.voice_clips && parsedData.voice_clips.length > 0) {
           setManifestClips(parsedData.voice_clips);
@@ -1312,6 +1269,7 @@ function Dashboard({ settings, setSettings, onExit }) {
     return () => {
       disposed = true;
       clearTimeout(retryTimer);
+      document.removeEventListener('visibilitychange', tellVisibility);
       if (ws) ws.close();
     };
   }, [
@@ -1357,11 +1315,8 @@ function Dashboard({ settings, setSettings, onExit }) {
           F1
         </div>
         <h2 className="hero-heading" style={{ fontSize: '32px' }}>
-          Connecting to Telemetry Stream...
+          {t.waitTitle}
         </h2>
-        <p style={{ color: 'var(--color-body)', fontSize: '14px', margin: 0 }}>
-          ws://localhost:8080/ws · Port {settings.port}
-        </p>
         <p style={{ color: 'var(--color-body)', fontSize: '14px', margin: 0, maxWidth: '560px', textAlign: 'center' }}>
           {settings.useRawReplay ? t.waitReplayHint : t.waitLiveHint.replace('{port}', settings.port)}
         </p>
@@ -1564,39 +1519,6 @@ function Dashboard({ settings, setSettings, onExit }) {
               <span className="cb-brand-mark">F1</span>
               <span>Race Engineer</span>
             </div>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="badge-pill">
-                📍 {circuit_environment.track_name} ·{' '}
-                <span className="mono-num">{circuit_environment.track_length}m</span>
-              </span>
-              {circuit_environment.session?.name && (
-                <span
-                  className="badge-pill"
-                  title={`Session UID ${circuit_environment.session.uid || '-'}`}
-                  style={{
-                    backgroundColor:
-                      circuit_environment.session.group === 'race'
-                        ? 'rgba(207, 32, 47, 0.12)'
-                        : circuit_environment.session.group === 'qualifying'
-                        ? 'rgba(245, 185, 66, 0.15)'
-                        : 'rgba(0, 82, 255, 0.1)',
-                    fontWeight: 600,
-                  }}
-                >
-                  🏁 {circuit_environment.session.name}
-                </span>
-              )}
-              <span className="badge-pill">🌤️ {circuit_environment.weather}</span>
-              <span className="badge-pill">
-                Track <span className="mono-num">{circuit_environment.track_temp}°</span>
-              </span>
-              <span className="badge-pill">
-                Air <span className="mono-num">{circuit_environment.air_temp}°</span>
-              </span>
-              <span className="badge-pill">
-                Laps <span className="mono-num">{circuit_environment.total_laps}</span>
-              </span>
-            </div>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1635,7 +1557,7 @@ function Dashboard({ settings, setSettings, onExit }) {
               onClick={() => setSettings({ ...settings, tts: !settings.tts })}
               className={`btn-secondary-light ${settings.tts ? 'active' : ''}`}
             >
-              TTS {settings.tts ? `ON (${settings.voice.toUpperCase()})` : 'OFF'}
+              {L('무전', 'Radio')} {settings.tts ? 'ON' : 'OFF'}
             </button>
             <TvOverlayButton tv={tv} language={settings.language} />
             <div
@@ -1645,12 +1567,15 @@ function Dashboard({ settings, setSettings, onExit }) {
                 color: connected ? 'var(--color-semantic-up)' : 'var(--color-semantic-down)',
               }}
             >
-              ● {connected ? (settings.useRawReplay ? 'REPLAY STREAM' : `LIVE :${settings.port}`) : 'OFFLINE'}
+              ● {connected ? (settings.useRawReplay ? L('리플레이', 'REPLAY') : 'LIVE') : L('연결 끊김', 'OFFLINE')}
             </div>
             <button
               onClick={() => {
-                const el = document.getElementById('gp-radio-console');
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
+                setView('live');
+                setTimeout(() => {
+                  const el = document.getElementById('gp-radio-console');
+                  if (el) el.scrollIntoView({ behavior: 'smooth' });
+                }, 60);
               }}
               className="btn-secondary-light"
               style={{
@@ -1662,40 +1587,81 @@ function Dashboard({ settings, setSettings, onExit }) {
                 color: isPlayingVoice ? 'var(--color-primary)' : undefined,
                 cursor: 'pointer',
               }}
-              title="Jump to Engineer Team Radio Console"
             >
-              📻 <span>Team Radio</span>
+              📻 <span>{L('팀 라디오', 'Team Radio')}</span>
               {isPlayingVoice && <span style={{ fontSize: '10px', color: 'var(--color-semantic-up)' }}>● LIVE</span>}
             </button>
             <button
               onClick={onExit}
               className="btn-secondary-light"
             >
-              EXIT
+              {L('나가기', 'EXIT')}
             </button>
           </div>
         </div>
       </header>
 
+      {/* Section tabs + session facts (track, session, weather): one topic on screen at a time */}
+      <nav className="dash-tabs" aria-label="Dashboard sections">
+        <div className="dash-tabs-inner">
+          <div className="dash-tab-list" role="tablist">
+            {DASH_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={view === tab.id}
+                className={`dash-tab ${view === tab.id ? 'active' : ''}`}
+                onClick={() => setView(tab.id)}
+              >
+                <span className="dash-tab-title">{tab[dashLang][0]}</span>
+              </button>
+            ))}
+          </div>
+            <div className="dash-session">
+              <span className="badge-pill">
+                📍 {circuit_environment.track_name} ·{' '}
+                <span className="mono-num">{circuit_environment.track_length}m</span>
+              </span>
+              {circuit_environment.session?.name && (
+                <span
+                  className="badge-pill"
+                  title={`Session UID ${circuit_environment.session.uid || '-'}`}
+                  style={{
+                    backgroundColor:
+                      circuit_environment.session.group === 'race'
+                        ? 'rgba(207, 32, 47, 0.12)'
+                        : circuit_environment.session.group === 'qualifying'
+                        ? 'rgba(245, 185, 66, 0.15)'
+                        : 'rgba(0, 82, 255, 0.1)',
+                    fontWeight: 600,
+                  }}
+                >
+                  🏁 {circuit_environment.session.name}
+                </span>
+              )}
+              <span className="badge-pill">🌤️ {circuit_environment.weather}</span>
+              <span className="badge-pill">
+                {L('노면', 'Track')} <span className="mono-num">{circuit_environment.track_temp}°</span>
+              </span>
+              <span className="badge-pill">
+                {L('기온', 'Air')} <span className="mono-num">{circuit_environment.air_temp}°</span>
+              </span>
+              <span className="badge-pill">
+                {L('랩', 'Laps')} <span className="mono-num">{circuit_environment.total_laps}</span>
+              </span>
+            </div>
+        </div>
+      </nav>
+
       {/* Band 1: Full-Bleed Dark Editorial Hero (hero-band-dark + product-ui-card-dark) */}
+      {view === 'live' && (
       <section className="cb-band-dark">
         <div className="dashboard-container">
           <div style={{ marginBottom: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px' }}>
             <div>
-              <div
-                className="badge-pill"
-                style={{
-                  backgroundColor: 'rgba(255,255,255,0.1)',
-                  color: 'var(--color-on-dark)',
-                  marginBottom: '12px',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.6px',
-                }}
-              >
-                LIVE TELEMETRY & KINEMATICS
-              </div>
               <h1 className="hero-heading">
-                {name} — Lap <span className="mono-num">{current_lap}</span>
+                {name} · {L('랩', 'Lap')} <span className="mono-num">{current_lap}</span>
               </h1>
             </div>
             <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
@@ -1707,7 +1673,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                   padding: '6px 14px',
                 }}
               >
-                Compound: {tyre_compound}
+                {L('타이어', 'Tyre')}: {tyre_compound}
               </span>
               <span
                 className="badge-pill mono-num"
@@ -1723,6 +1689,15 @@ function Dashboard({ settings, setSettings, onExit }) {
             </div>
           </div>
 
+          <LiveDelta
+            points={current_telemetry}
+            laps={lap_history}
+            lap={current_lap}
+            trackLength={circuit_environment.track_length}
+            sectorStarts={{ s2: circuit_environment.sector2_start, s3: circuit_environment.sector3_start }}
+            language={dashLang}
+          />
+
           <div className="grid-3">
             {/* Live Telemetry Mockup Card (product-ui-card-dark) */}
             <div className="product-ui-card-dark" style={{ gridColumn: 'span 2' }}>
@@ -1736,7 +1711,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                   }}
                 >
                   <div style={{ fontSize: '12px', color: 'var(--color-on-dark-soft)', fontWeight: 600, marginBottom: '6px' }}>
-                    SPEED
+                    {L('속도', 'SPEED')}
                   </div>
                   <div className="stat-value">
                     {live_telemetry.speed}{' '}
@@ -1754,7 +1729,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                   }}
                 >
                   <div style={{ fontSize: '12px', color: 'var(--color-on-dark-soft)', fontWeight: 600, marginBottom: '6px' }}>
-                    GEAR
+                    {L('기어', 'GEAR')}
                   </div>
                   <div className="stat-value" style={{ color: 'var(--color-primary)' }}>
                     {live_telemetry.gear === 0 ? 'N' : live_telemetry.gear === -1 ? 'R' : `G${live_telemetry.gear}`}
@@ -1769,7 +1744,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                   }}
                 >
                   <div style={{ fontSize: '12px', color: 'var(--color-on-dark-soft)', fontWeight: 600, marginBottom: '6px' }}>
-                    ENGINE RPM
+                    {L('RPM', 'ENGINE RPM')}
                   </div>
                   <div className="stat-value">{live_telemetry.rpm.toLocaleString()}</div>
                 </div>
@@ -1787,14 +1762,11 @@ function Dashboard({ settings, setSettings, onExit }) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
                   <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-on-dark)' }}>
-                    SPEED TRACE ({name})
+                    {L('속도', 'SPEED')} · {name}
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px' }}>
                     <span className="mono-num" style={{ color: '#60a5fa', fontWeight: 600 }}>
                       ● {live_telemetry.speed} {speedUnit}
-                    </span>
-                    <span style={{ color: 'var(--color-on-dark-soft)', fontSize: '11px' }}>
-                      Click driver in Live Classification
                     </span>
                   </div>
                 </div>
@@ -1843,14 +1815,14 @@ function Dashboard({ settings, setSettings, onExit }) {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                   <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--color-on-dark)' }}>
-                    PEDAL TELEMETRY ({name})
+                    {L('페달', 'PEDALS')} · {name}
                   </span>
                   <div style={{ display: 'flex', gap: '16px', fontSize: '12px' }}>
                     <span className="text-up">
-                      ● Throttle {live_telemetry.throttle}%
+                      ● {L('스로틀', 'Throttle')} {live_telemetry.throttle}%
                     </span>
                     <span className="text-down">
-                      ● Brake {live_telemetry.brake}%
+                      ● {L('브레이크', 'Brake')} {live_telemetry.brake}%
                     </span>
                   </div>
                 </div>
@@ -1892,9 +1864,9 @@ function Dashboard({ settings, setSettings, onExit }) {
             {/* Leaderboard Card (product-ui-card-dark with asset-row list) */}
             <div className="product-ui-card-dark" style={{ maxHeight: '580px', display: 'flex', flexDirection: 'column' }}>
               <div className="card-header" style={{ color: 'var(--color-on-dark)' }}>
-                <span>Live Classification</span>
+                <span>{dashLang === 'ko' ? '순위' : 'Standings'}</span>
                 <span className="badge-pill" style={{ backgroundColor: 'rgba(255,255,255,0.1)', color: 'var(--color-on-dark)' }}>
-                  {players.length} Cars
+                  {players.length}{dashLang === 'ko' ? '대' : ' cars'}
                 </span>
               </div>
               <div style={{ overflowY: 'auto', flex: 1, paddingRight: '4px' }}>
@@ -1953,7 +1925,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                             {driver.name}
                           </div>
                           <div style={{ fontSize: '11px', color: isSelected ? 'rgba(255,255,255,0.8)' : 'var(--color-on-dark-soft)' }}>
-                            {driver.tyre_compound} · Lap {driver.current_lap}
+                            {driver.tyre_compound} · {L(`${driver.current_lap}랩`, `Lap ${driver.current_lap}`)}
                           </div>
                         </div>
                       </div>
@@ -1978,29 +1950,182 @@ function Dashboard({ settings, setSettings, onExit }) {
           </div>
         </div>
       </section>
+      )}
+
+      {/* Team radio: part of the live view. Kept mounted on the other tabs so a question being typed, or an
+          answer on screen, is still there when you come back. */}
+      <section className="cb-band-dark" style={{ paddingTop: 0, display: view === 'live' ? undefined : 'none' }}>
+        <div className="dashboard-container">
+              {/* AI Race Engineer Strategy & Voice Test Console */}
+              <div id="gp-radio-console"
+                style={{
+                  backgroundColor: 'var(--color-surface-dark)',
+                  color: 'var(--color-on-dark)',
+                  padding: '20px 24px',
+                  borderRadius: 'var(--rounded-lg)',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  boxShadow: isPlayingVoice ? '0 0 24px rgba(0, 82, 255, 0.25)' : 'none',
+                  transition: 'box-shadow 0.3s ease',
+                }}
+              >
+                {/* Header with Radio Wave Animation & Auto Radio Switch */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-primary)', letterSpacing: '0.6px' }}>
+                      🎙️ {t.radioTitle || 'RED BULL ENGINEER TEAM RADIO'}
+                    </span>
+                    <span className="badge-pill" style={{ backgroundColor: 'rgba(255,255,255,0.12)', color: '#fff', fontSize: '11px', padding: '2px 8px' }}>
+                      {settings.voice === 'redbull' ? 'RED BULL ENGINEER' : (settings.voice?.toUpperCase() || 'ENGINEER')}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    {isPlayingVoice ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '3px', height: '16px' }}>
+                          <span className="radio-wave-bar"></span>
+                          <span className="radio-wave-bar"></span>
+                          <span className="radio-wave-bar"></span>
+                          <span className="radio-wave-bar"></span>
+                        </div>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-semantic-up)', letterSpacing: '0.5px' }}>
+                          {t.radioActive || 'RADIO ACTIVE'}
+                        </span>
+                        <button
+                          onClick={stopVoiceClip}
+                          className="voice-test-btn"
+                          style={{ padding: '3px 8px', fontSize: '11px', backgroundColor: 'var(--color-semantic-down)', borderColor: 'var(--color-semantic-down)' }}
+                        >
+                          ⏹ {t.stopRadio || 'STOP'}
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
+                        STANDBY
+                      </span>
+                    )}
+
+                    {/* Auto Radio Briefing Toggle */}
+                    <button
+                      onClick={() => setAutoRadioEnabled(!autoRadioEnabled)}
+                      className={`btn-secondary-light ${autoRadioEnabled ? 'active' : ''}`}
+                      style={{ padding: '3px 10px', fontSize: '11px', borderRadius: 'var(--rounded-pill)' }}
+                      title="Automatically voice contextual radio updates during race"
+                    >
+                      {t.autoRadio || 'Auto Radio'}: {autoRadioEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Radio Message Speech Box */}
+                <div
+                  style={{
+                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                    border: '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: 'var(--rounded-md)',
+                    padding: '14px 16px',
+                    marginBottom: '16px',
+                    minHeight: '68px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-primary)', letterSpacing: '0.4px' }}>
+                      {activeVoiceTranscript?.scenario || ''}
+                    </span>
+                    {activeVoiceTranscript?.badge && (
+                      <span className="badge-pill" style={{ backgroundColor: 'rgba(0,82,255,0.2)', color: 'var(--color-primary)', fontSize: '10px', padding: '1px 6px' }}>
+                        {activeVoiceTranscript.badge}
+                      </span>
+                    )}
+                  </div>
+
+                  {activeVoiceTranscript?.question && (
+                    <div style={{ fontSize: '12px', color: 'var(--color-muted)', marginBottom: '4px' }}>
+                      🙋 {activeVoiceTranscript.question}
+                    </div>
+                  )}
+                  <div style={{ fontSize: '14px', lineHeight: 1.55, color: '#ffffff', fontWeight: 500 }}>
+                    "{activeVoiceTranscript ? activeVoiceTranscript.text : strategy}"
+                  </div>
+                  {activeVoiceTranscript?.text_ko && settings.language === 'ko' && (
+                    <div style={{ fontSize: '12px', lineHeight: 1.5, color: '#c7cbd6', marginTop: '6px' }}>
+                      {activeVoiceTranscript.text_ko}
+                    </div>
+                  )}
+                  {activeVoiceTranscript?.details && activeVoiceTranscript.details.length > 0 && (
+                    <ul style={{ margin: '8px 0 0', paddingLeft: '18px', fontSize: '11px', color: '#9aa1b2', lineHeight: 1.6 }}>
+                      {activeVoiceTranscript.details.map((d, i) => (
+                        <li key={i} className="mono-num">{d}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <EngineerAskBox
+                  language={settings.language || 'ko'}
+                  onAnswer={(ev) => {
+                    if (settings.tts) {
+                      playVoiceClip(ev);
+                    } else {
+                      setActiveVoiceTranscript({
+                        text: ev.text,
+                        text_ko: ev.text_ko,
+                        details: ev.details,
+                        question: ev.question,
+                        scenario: ev.scenario,
+                        title: ev.title,
+                        badge: ev.badge,
+                      });
+                    }
+                  }}
+                />
+
+                {/* Engineer Radio Test Console (TTS / Voice Tester): a development tool, folded until opened */}
+                <details className="dash-voice-test">
+                  <summary>
+                    <span>📻 {t.radioTestConsole || 'Engineer Radio Test Console (TTS/Voice Tester)'}</span>
+                    <span className="dash-voice-test-count">{manifestClips.length} clips</span>
+                  </summary>
+
+                  <RadioTestConsole
+                    manifestClips={manifestClips}
+                    isPlayingVoice={isPlayingVoice}
+                    currentVoiceClip={currentVoiceClip}
+                    onPlayClip={playVoiceClip}
+                    onStopClip={stopVoiceClip}
+                    t={t}
+                    isDarkMode={true}
+                  />
+                </details>
+              </div>
+        </div>
+      </section>
 
       {/* Band 2: White Editorial Canvas — Lap History (with Corner-by-Corner Telemetry) & Car Setup */}
+      {(view === 'laps' || view === 'car') && (
       <section className="cb-band-light">
         <div className="dashboard-container">
-          <div className="grid-2">
+          <div>
             {/* Lap History & Selected Lap Corner-by-Corner Telemetry */}
+            {view === 'laps' && (
             <div className="card">
               <div className="card-header">
                 <div>
-                  <span className="badge-pill" style={{ marginBottom: '6px' }}>
-                    LAP ARCHIVE & CORNER TELEMETRY
-                  </span>
                   <div style={{ fontSize: '20px', fontWeight: 600 }}>
-                    {name}'s Lap History
+                    {name} · {dashLang === 'ko' ? '랩 기록' : 'Laps'}
                   </div>
                 </div>
                 <span className="badge-pill badge-primary">
-                  {lap_history.length} Completed Laps
+                  {lap_history.length}{dashLang === 'ko' ? '랩' : ' laps'}
                 </span>
               </div>
-              <p style={{ fontSize: '13px', color: 'var(--color-body)', marginTop: 0, marginBottom: '16px' }}>
-                {t.selectLapPrompt}
-              </p>
+
+              <LapSummary
+                laps={lap_history}
+                language={dashLang}
+                selectedLap={isLiveLapSelected ? null : selectedLap?.lap}
+                onSelectLap={setSelectedLapId}
+              />
 
               {/* Live Current Lap Option + Completed Lap Rows */}
               <div style={{ maxHeight: '280px', overflowY: 'auto', marginBottom: '20px', paddingRight: '4px' }}>
@@ -2020,16 +2145,10 @@ function Dashboard({ settings, setSettings, onExit }) {
                     </span>
                     <div>
                       <div style={{ fontWeight: 600, fontSize: '15px' }}>
-                        Current Lap {current_lap} (In Progress)
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--color-muted)' }}>
-                        Real-time corner telemetry buffer
+                        {dashLang === 'ko' ? `${current_lap}랩 · 주행 중` : `Lap ${current_lap} · in progress`}
                       </div>
                     </div>
                   </div>
-                  <span className="badge-pill" style={{ color: 'var(--color-primary)' }}>
-                    LIVE STREAM
-                  </span>
                 </div>
 
                 {lap_history.map((lap) => {
@@ -2065,7 +2184,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <span style={{ fontWeight: 600, fontSize: '15px' }}>
-                              Lap {lap.lap}
+                              {L(`${lap.lap}랩`, `Lap ${lap.lap}`)}
                             </span>
                             {isBest && (
                               <span
@@ -2077,14 +2196,14 @@ function Dashboard({ settings, setSettings, onExit }) {
                                   fontSize: '11px',
                                 }}
                               >
-                                BEST LAP
+                                {L('베스트', 'BEST LAP')}
                               </span>
                             )}
                           </div>
                           <div className="mono-num" style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
                             {lap.sector1 && lap.sector1 !== '-'
                               ? `S1 ${lap.sector1} · S2 ${lap.sector2} · S3 ${lap.sector3}`
-                              : `${cornerCount} Corners Mapped`}
+                              : L(`코너 ${cornerCount}개`, `${cornerCount} corners`)}
                           </div>
                         </div>
                       </div>
@@ -2121,8 +2240,8 @@ function Dashboard({ settings, setSettings, onExit }) {
                     </div>
                     <div style={{ fontSize: '18px', fontWeight: 600 }}>
                       {isLiveLapSelected
-                        ? `LIVE (Lap ${current_lap}) — ${activeCorners.length} Corners`
-                        : `Lap ${selectedLap?.lap} (${selectedLap?.time}) — ${activeCorners.length} Corners`}
+                        ? L(`${current_lap}랩 (주행 중) · 코너 ${activeCorners.length}개`, `LIVE (Lap ${current_lap}) · ${activeCorners.length} corners`)
+                        : L(`${selectedLap?.lap}랩 (${selectedLap?.time}) · 코너 ${activeCorners.length}개`, `Lap ${selectedLap?.lap} (${selectedLap?.time}) · ${activeCorners.length} corners`)}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -2142,7 +2261,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       onClick={() => setShowTelemetryBars(!showTelemetryBars)}
                       className="btn-secondary-light"
                     >
-                      {showTelemetryBars ? 'Collapse' : 'Expand'}
+                      {showTelemetryBars ? L('접기', 'Collapse') : L('펼치기', 'Expand')}
                     </button>
                   </div>
                 </div>
@@ -2150,7 +2269,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                 {selectedLap && (
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
                     <span className="badge-pill" style={{ backgroundColor: 'var(--color-canvas)', border: '1px solid var(--color-hairline)' }}>
-                      Tyre Wear Consumed:{' '}
+                      {L('타이어 마모', 'Tyre wear')}{' '}
                       <span className="text-down">
                         {selectedLap.avg_tyre_wear_lap || selectedLap.tyre_wear_consumed || 1.25}%
                       </span>
@@ -2304,11 +2423,11 @@ function Dashboard({ settings, setSettings, onExit }) {
                             {/* Braking Point & Peak G Metadata */}
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--color-body)', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
                               <span className="mono-num">
-                                🔴 Brake Pt: <strong>{c.brake_point ? `${c.brake_point}m` : '-'}</strong>
+                                🔴 {L('브레이킹', 'Brake pt')} <strong>{c.brake_point ? `${c.brake_point}m` : '-'}</strong>
                                 {compBrakePt ? ` (${compLabelEng}: ${compBrakePt}m)` : ''}
                               </span>
                               <span className="mono-num">
-                                🟢 Throttle On: <strong>{c.throttle_on_dist ? `${c.throttle_on_dist}m` : '-'}</strong>
+                                🟢 {L('스로틀 시작', 'Throttle on')} <strong>{c.throttle_on_dist ? `${c.throttle_on_dist}m` : '-'}</strong>
                               </span>
                               <span className="mono-num">
                                 ⚡ Max Lateral G: <strong>{c.max_g_lat}G</strong>
@@ -2409,110 +2528,109 @@ function Dashboard({ settings, setSettings, onExit }) {
                 )}
               </div>
             </div>
+            )}
 
-            {/* Car Setup, Live Tyre Wear & AI Strategy */}
+            {/* Car Setup & Live Tyre Wear */}
+            {view === 'car' && (
             <div className="card">
               <div className="card-header">
                 <div>
-                  <span className="badge-pill" style={{ marginBottom: '6px' }}>
-                    VEHICLE CONFIGURATION
-                  </span>
                   <div style={{ fontSize: '20px', fontWeight: 600 }}>
-                    {name}'s Car Setup
+                    {name} · {dashLang === 'ko' ? '셋업' : 'Setup'}
                   </div>
                 </div>
                 <span className="badge-pill badge-primary">
-                  Tyre: {tyre_compound}
+                  {L('타이어', 'Tyre')}: {tyre_compound}
                 </span>
               </div>
 
               <div className="grid-3" style={{ gap: '12px', marginBottom: '24px' }}>
                 <div style={{ backgroundColor: 'var(--color-surface-soft)', padding: '14px', borderRadius: 'var(--rounded-md)', border: '1px solid var(--color-hairline-soft)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600, marginBottom: '6px' }}>
-                    AERODYNAMICS
+                    {L('에어로', 'AERODYNAMICS')}
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span>Front Wing</span>
+                    <span>{L('프론트 윙', 'Front Wing')}</span>
                     <strong className="mono-num">{car_setup.front_wing ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Rear Wing</span>
+                    <span>{L('리어 윙', 'Rear Wing')}</span>
                     <strong className="mono-num">{car_setup.rear_wing ?? '-'}</strong>
                   </div>
                 </div>
 
                 <div style={{ backgroundColor: 'var(--color-surface-soft)', padding: '14px', borderRadius: 'var(--rounded-md)', border: '1px solid var(--color-hairline-soft)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600, marginBottom: '6px' }}>
-                    DIFFERENTIAL
+                    {L('디퍼렌셜', 'DIFFERENTIAL')}
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span>On Throttle</span>
+                    <span>{L('온 스로틀', 'On Throttle')}</span>
                     <strong className="mono-num">{car_setup.on_throttle_diff ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Off Throttle</span>
+                    <span>{L('오프 스로틀', 'Off Throttle')}</span>
                     <strong className="mono-num">{car_setup.off_throttle_diff ?? '-'}</strong>
                   </div>
                 </div>
 
                 <div style={{ backgroundColor: 'var(--color-surface-soft)', padding: '14px', borderRadius: 'var(--rounded-md)', border: '1px solid var(--color-hairline-soft)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600, marginBottom: '6px' }}>
-                    BRAKE SYSTEM
+                    {L('브레이크', 'BRAKE SYSTEM')}
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span>Pressure</span>
+                    <span>{L('브레이크 압력', 'Pressure')}</span>
                     <strong className="mono-num">{car_setup.brake_pressure ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span>Brake Bias</span>
+                    <span>{L('브레이크 밸런스', 'Brake Bias')}</span>
                     <strong className="mono-num">{car_setup.brake_bias ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '13px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Engine Brk</span>
+                    <span>{L('엔진 브레이크', 'Engine Brk')}</span>
                     <strong className="mono-num">{car_setup.engine_braking ?? '-'}</strong>
                   </div>
                 </div>
 
                 <div style={{ backgroundColor: 'var(--color-surface-soft)', padding: '14px', borderRadius: 'var(--rounded-md)', border: '1px solid var(--color-hairline-soft)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600, marginBottom: '6px' }}>
-                    SUSPENSION GEOMETRY
+                    {L('서스펜션 지오메트리', 'SUSPENSION GEOMETRY')}
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>Front Camber</span>
+                    <span>{L('프론트 캠버', 'Front Camber')}</span>
                     <strong className="mono-num">{car_setup.front_camber ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>Rear Camber</span>
+                    <span>{L('리어 캠버', 'Rear Camber')}</span>
                     <strong className="mono-num">{car_setup.rear_camber ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>Front Toe</span>
+                    <span>{L('프론트 토', 'Front Toe')}</span>
                     <strong className="mono-num">{car_setup.front_toe ?? '-'}</strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Rear Toe</span>
+                    <span>{L('리어 토', 'Rear Toe')}</span>
                     <strong className="mono-num">{car_setup.rear_toe ?? '-'}</strong>
                   </div>
                 </div>
 
                 <div style={{ backgroundColor: 'var(--color-surface-soft)', padding: '14px', borderRadius: 'var(--rounded-md)', border: '1px solid var(--color-hairline-soft)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600, marginBottom: '6px' }}>
-                    SPRINGS & RIDE HEIGHT
+                    {L('서스펜션', 'SPRINGS & RIDE HEIGHT')}
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>Susp (F / R)</span>
+                    <span>{L('스프링 (앞 / 뒤)', 'Susp (F / R)')}</span>
                     <strong className="mono-num">
                       {car_setup.front_suspension ?? '-'} / {car_setup.rear_suspension ?? '-'}
                     </strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>ARB (F / R)</span>
+                    <span>{L('안티롤 바 (앞 / 뒤)', 'ARB (F / R)')}</span>
                     <strong className="mono-num">
                       {car_setup.front_anti_roll_bar ?? '-'} / {car_setup.rear_anti_roll_bar ?? '-'}
                     </strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Ride Ht (F / R)</span>
+                    <span>{L('차고 (앞 / 뒤)', 'Ride Ht (F / R)')}</span>
                     <strong className="mono-num">
                       {car_setup.front_suspension_height ?? '-'} / {car_setup.rear_suspension_height ?? '-'}
                     </strong>
@@ -2521,38 +2639,53 @@ function Dashboard({ settings, setSettings, onExit }) {
 
                 <div style={{ backgroundColor: 'var(--color-surface-soft)', padding: '14px', borderRadius: 'var(--rounded-md)', border: '1px solid var(--color-hairline-soft)' }}>
                   <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600, marginBottom: '6px' }}>
-                    TYRE PRESSURES & FUEL
+                    {L('타이어 공기압 · 연료', 'TYRE PRESSURES & FUEL')}
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>Front PSI (L/R)</span>
+                    <span>{L('프론트 PSI (좌/우)', 'Front PSI (L/R)')}</span>
                     <strong className="mono-num">
                       {car_setup.tyre_pressures?.[2] ?? '-'} / {car_setup.tyre_pressures?.[3] ?? '-'}
                     </strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                    <span>Rear PSI (L/R)</span>
+                    <span>{L('리어 PSI (좌/우)', 'Rear PSI (L/R)')}</span>
                     <strong className="mono-num">
                       {car_setup.tyre_pressures?.[0] ?? '-'} / {car_setup.tyre_pressures?.[1] ?? '-'}
                     </strong>
                   </div>
                   <div style={{ fontSize: '12px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Fuel Load</span>
+                    <span>{L('연료량', 'Fuel Load')}</span>
                     <strong className="mono-num">{car_setup.fuel_load ?? '-'} kg</strong>
                   </div>
                 </div>
               </div>
 
+              <StintForecast
+                wear={live_telemetry.tyre_wear}
+                stint={selectedPlayer.stint}
+                laps={lap_history}
+                lap={current_lap}
+                totalLaps={circuit_environment.total_laps}
+                progress={
+                  current_telemetry.length && circuit_environment.track_length > 0
+                    ? Math.min(1, Math.max(0, current_telemetry[current_telemetry.length - 1].distance_m / circuit_environment.track_length))
+                    : 0.5
+                }
+                isRace={circuit_environment.session?.group === 'race'}
+                language={dashLang}
+              />
+
               {/* Live Tyre Wear */}
               <div style={{ marginBottom: '24px' }}>
                 <div style={{ fontSize: '15px', fontWeight: 600, marginBottom: '10px' }}>
-                  Live Tyre Surface Wear
+                  {dashLang === 'ko' ? '타이어 마모' : 'Tyre wear'}
                 </div>
                 <div className="grid-2" style={{ gap: '10px' }}>
                   {[
-                    { label: 'Front Left (FL)', val: live_telemetry.tyre_wear[2] ?? live_telemetry.tyre_wear[0] },
-                    { label: 'Front Right (FR)', val: live_telemetry.tyre_wear[3] ?? live_telemetry.tyre_wear[1] },
-                    { label: 'Rear Left (RL)', val: live_telemetry.tyre_wear[0] },
-                    { label: 'Rear Right (RR)', val: live_telemetry.tyre_wear[1] },
+                    { label: L('앞 왼쪽 (FL)', 'Front Left (FL)'), val: live_telemetry.tyre_wear[2] ?? live_telemetry.tyre_wear[0] },
+                    { label: L('앞 오른쪽 (FR)', 'Front Right (FR)'), val: live_telemetry.tyre_wear[3] ?? live_telemetry.tyre_wear[1] },
+                    { label: L('뒤 왼쪽 (RL)', 'Rear Left (RL)'), val: live_telemetry.tyre_wear[0] },
+                    { label: L('뒤 오른쪽 (RR)', 'Rear Right (RR)'), val: live_telemetry.tyre_wear[1] },
                   ].map((tItem, idx) => (
                     <div
                       key={idx}
@@ -2594,175 +2727,38 @@ function Dashboard({ settings, setSettings, onExit }) {
                 </div>
               </div>
 
-              {/* AI Race Engineer Strategy & Voice Test Console */}
-              <div id="gp-radio-console"
-                style={{
-                  backgroundColor: 'var(--color-surface-dark)',
-                  color: 'var(--color-on-dark)',
-                  padding: '20px 24px',
-                  borderRadius: 'var(--rounded-lg)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  boxShadow: isPlayingVoice ? '0 0 24px rgba(0, 82, 255, 0.25)' : 'none',
-                  transition: 'box-shadow 0.3s ease',
-                }}
-              >
-                {/* Header with Radio Wave Animation & Auto Radio Switch */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-primary)', letterSpacing: '0.6px' }}>
-                      🎙️ {t.radioTitle || 'RED BULL ENGINEER TEAM RADIO'}
-                    </span>
-                    <span className="badge-pill" style={{ backgroundColor: 'rgba(255,255,255,0.12)', color: '#fff', fontSize: '11px', padding: '2px 8px' }}>
-                      {settings.voice === 'redbull' ? 'RED BULL ENGINEER' : (settings.voice?.toUpperCase() || 'ENGINEER')}
-                    </span>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    {isPlayingVoice ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '3px', height: '16px' }}>
-                          <span className="radio-wave-bar"></span>
-                          <span className="radio-wave-bar"></span>
-                          <span className="radio-wave-bar"></span>
-                          <span className="radio-wave-bar"></span>
-                        </div>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--color-semantic-up)', letterSpacing: '0.5px' }}>
-                          {t.radioActive || 'RADIO ACTIVE'}
-                        </span>
-                        <button
-                          onClick={stopVoiceClip}
-                          className="voice-test-btn"
-                          style={{ padding: '3px 8px', fontSize: '11px', backgroundColor: 'var(--color-semantic-down)', borderColor: 'var(--color-semantic-down)' }}
-                        >
-                          ⏹ {t.stopRadio || 'STOP'}
-                        </button>
-                      </div>
-                    ) : (
-                      <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                        STANDBY · 20777 UDP
-                      </span>
-                    )}
-
-                    {/* Auto Radio Briefing Toggle */}
-                    <button
-                      onClick={() => setAutoRadioEnabled(!autoRadioEnabled)}
-                      className={`btn-secondary-light ${autoRadioEnabled ? 'active' : ''}`}
-                      style={{ padding: '3px 10px', fontSize: '11px', borderRadius: 'var(--rounded-pill)' }}
-                      title="Automatically voice contextual radio updates during race"
-                    >
-                      {t.autoRadio || 'Auto Radio'}: {autoRadioEnabled ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Radio Message Speech Box */}
-                <div
-                  style={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-                    border: '1px solid rgba(255, 255, 255, 0.08)',
-                    borderRadius: 'var(--rounded-md)',
-                    padding: '14px 16px',
-                    marginBottom: '16px',
-                    minHeight: '68px',
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-primary)', letterSpacing: '0.4px' }}>
-                      {activeVoiceTranscript?.scenario || 'REAL-TIME TELEMETRY STRATEGY'}
-                    </span>
-                    {activeVoiceTranscript?.badge && (
-                      <span className="badge-pill" style={{ backgroundColor: 'rgba(0,82,255,0.2)', color: 'var(--color-primary)', fontSize: '10px', padding: '1px 6px' }}>
-                        {activeVoiceTranscript.badge}
-                      </span>
-                    )}
-                  </div>
-
-                  {activeVoiceTranscript?.question && (
-                    <div style={{ fontSize: '12px', color: 'var(--color-muted)', marginBottom: '4px' }}>
-                      🙋 {activeVoiceTranscript.question}
-                    </div>
-                  )}
-                  <div style={{ fontSize: '14px', lineHeight: 1.55, color: '#ffffff', fontWeight: 500 }}>
-                    "{activeVoiceTranscript ? activeVoiceTranscript.text : strategy}"
-                  </div>
-                  {activeVoiceTranscript?.text_ko && settings.language === 'ko' && (
-                    <div style={{ fontSize: '12px', lineHeight: 1.5, color: '#c7cbd6', marginTop: '6px' }}>
-                      {activeVoiceTranscript.text_ko}
-                    </div>
-                  )}
-                  {activeVoiceTranscript?.details && activeVoiceTranscript.details.length > 0 && (
-                    <ul style={{ margin: '8px 0 0', paddingLeft: '18px', fontSize: '11px', color: '#9aa1b2', lineHeight: 1.6 }}>
-                      {activeVoiceTranscript.details.map((d, i) => (
-                        <li key={i} className="mono-num">{d}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <EngineerAskBox
-                  language={settings.language || 'ko'}
-                  onAnswer={(ev) => {
-                    if (settings.tts) {
-                      playVoiceClip(ev);
-                    } else {
-                      setActiveVoiceTranscript({
-                        text: ev.text,
-                        text_ko: ev.text_ko,
-                        details: ev.details,
-                        question: ev.question,
-                        scenario: ev.scenario,
-                        title: ev.title,
-                        badge: ev.badge,
-                      });
-                    }
-                  }}
-                />
-
-                {/* Engineer Radio Test Console (TTS / Voice Tester) */}
-                <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '14px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#ffffff' }}>
-                      📻 {t.radioTestConsole || 'Engineer Radio Test Console (TTS/Voice Tester)'}
-                    </span>
-                    <span style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                      {manifestClips.length} High-Res Voice Clips
-                    </span>
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#888ea0', marginBottom: '10px' }}>
-                    {t.radioTestDesc || 'Click any button to test the engineer\'s pit-wall voice clips and verify telemetry sync:'}
-                  </div>
-
-                  <RadioTestConsole
-                    manifestClips={manifestClips}
-                    isPlayingVoice={isPlayingVoice}
-                    currentVoiceClip={currentVoiceClip}
-                    onPlayClip={playVoiceClip}
-                    onStopClip={stopVoiceClip}
-                    t={t}
-                    isDarkMode={true}
-                  />
-                </div>
-              </div>
             </div>
+            )}
           </div>
           {/* Practice only: setup analysis vs the fastest car of the session */}
-          {setup_analysis && (
+          {view === 'car' && setup_analysis && (
             <div style={{ marginTop: '24px' }}>
               <SetupAnalysisCard data={setup_analysis} language={settings.language || 'ko'} />
             </div>
           )}
         </div>
       </section>
+      )}
 
       {/* Band 3: Soft Gray Elevation Band — Corner Analysis Full Matrix */}
+      {view === 'laps' && (
       <section className="cb-band-soft">
         <div className="dashboard-container">
+          <div className="card" style={{ marginBottom: '24px' }}>
+            <LapCompare
+              laps={lap_history}
+              selectedLap={selectedLap}
+              currentLap={current_lap}
+              trackLength={circuit_environment.track_length}
+              sectorStarts={{ s2: circuit_environment.sector2_start, s3: circuit_environment.sector3_start }}
+              language={dashLang}
+              speedUnit={speedUnit}
+              speedFactor={settings.units === 'imperial' ? 0.621371 : 1}
+            />
+          </div>
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
               <div>
-                <span className="badge-pill" style={{ marginBottom: '6px' }}>
-                  TURN-BY-TURN KINEMATICS
-                </span>
                 <h2 className="section-title" style={{ fontSize: '26px' }}>
                   {t.cornerAnalysis}
                 </h2>
@@ -2784,7 +2780,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       onClick={() => setSelectedLapId(l.lap)}
                       className={`btn-secondary-light mono-num ${isActive ? 'active' : ''}`}
                     >
-                      Lap {l.lap}
+                      {L(`${l.lap}랩`, `Lap ${l.lap}`)}
                     </button>
                   );
                 })}
@@ -2798,36 +2794,36 @@ function Dashboard({ settings, setSettings, onExit }) {
                     <thead>
                       <tr style={{ backgroundColor: 'var(--color-surface-soft)' }}>
                         <th rowSpan="2" style={{ textAlign: 'left', paddingLeft: '14px' }}>
-                          TURN
+                          {L('코너', 'TURN')}
                         </th>
                         <th colSpan="4" style={{ borderLeft: '1px solid var(--color-hairline)' }}>
-                          ENTRY
+                          {L('진입', 'ENTRY')}
                         </th>
                         <th colSpan="4" style={{ borderLeft: '1px solid var(--color-hairline)' }}>
-                          APEX (MIN SPEED)
+                          {L('에이펙스 (최저 속도)', 'APEX (MIN SPEED)')}
                         </th>
                         <th colSpan="4" style={{ borderLeft: '1px solid var(--color-hairline)' }}>
-                          EXIT
+                          {L('탈출', 'EXIT')}
                         </th>
                         <th rowSpan="2" style={{ borderLeft: '1px solid var(--color-hairline)' }}>
-                          BRAKE PT
+                          {L('브레이킹', 'BRAKE PT')}
                         </th>
-                        <th rowSpan="2">MAX G</th>
-                        <th rowSpan="2">VS RIVAL</th>
+                        <th rowSpan="2">{L('최대 G', 'MAX G')}</th>
+                        <th rowSpan="2">{L('상대 대비', 'VS RIVAL')}</th>
                       </tr>
                       <tr style={{ backgroundColor: 'var(--color-surface-soft)' }}>
-                        <th style={{ borderLeft: '1px solid var(--color-hairline)' }}>SPD</th>
-                        <th>GEAR</th>
-                        <th>THR</th>
-                        <th>BRK</th>
-                        <th style={{ borderLeft: '1px solid var(--color-hairline)' }}>SPD</th>
-                        <th>GEAR</th>
-                        <th>THR</th>
-                        <th>BRK</th>
-                        <th style={{ borderLeft: '1px solid var(--color-hairline)' }}>SPD</th>
-                        <th>GEAR</th>
-                        <th>THR</th>
-                        <th>BRK</th>
+                        <th style={{ borderLeft: '1px solid var(--color-hairline)' }}>{L('속도', 'SPD')}</th>
+                        <th>{L('기어', 'GEAR')}</th>
+                        <th>{L('스로틀', 'THR')}</th>
+                        <th>{L('브레이크', 'BRK')}</th>
+                        <th style={{ borderLeft: '1px solid var(--color-hairline)' }}>{L('속도', 'SPD')}</th>
+                        <th>{L('기어', 'GEAR')}</th>
+                        <th>{L('스로틀', 'THR')}</th>
+                        <th>{L('브레이크', 'BRK')}</th>
+                        <th style={{ borderLeft: '1px solid var(--color-hairline)' }}>{L('속도', 'SPD')}</th>
+                        <th>{L('기어', 'GEAR')}</th>
+                        <th>{L('스로틀', 'THR')}</th>
+                        <th>{L('브레이크', 'BRK')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2879,7 +2875,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                                 <div>
                                   <div style={{ fontWeight: 600 }}>{c.name}</div>
                                   <div style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
-                                    {c.direction} · {c.nom_apex_dist || c.apex_dist}m
+                                    {dirName(c.direction)} · {c.nom_apex_dist || c.apex_dist}m
                                   </div>
                                 </div>
                               </div>
@@ -2952,11 +2948,11 @@ function Dashboard({ settings, setSettings, onExit }) {
                       </span>
                       <div>
                         <div style={{ fontWeight: 600, fontSize: '16px' }}>
-                          {selectedCornerDetail.name} ({selectedCornerDetail.direction} Turn) —{' '}
-                          {isLiveLapSelected ? `LIVE Lap ${current_lap}` : `Lap ${selectedLap?.lap}`}
+                          {selectedCornerDetail.name} ({dirName(selectedCornerDetail.direction)}) ·{' '}
+                          {isLiveLapSelected ? L(`${current_lap}랩 (주행 중)`, `LIVE lap ${current_lap}`) : L(`${selectedLap?.lap}랩`, `Lap ${selectedLap?.lap}`)}
                         </div>
                         <div className="mono-num" style={{ fontSize: '12px', color: 'var(--color-body)' }}>
-                          Braking Point: {selectedCornerDetail.brake_point ? `${selectedCornerDetail.brake_point}m` : '-'} · Apex: {selectedCornerDetail.apex_dist}m · Throttle On: {selectedCornerDetail.throttle_on_dist}m
+                          {L('브레이킹', 'Brake pt')} {selectedCornerDetail.brake_point ? `${selectedCornerDetail.brake_point}m` : '-'} · {L('에이펙스', 'Apex')} {selectedCornerDetail.apex_dist}m · {L('스로틀 시작', 'Throttle on')} {selectedCornerDetail.throttle_on_dist}m
                         </div>
                       </div>
                     </div>
@@ -2964,7 +2960,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                     <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
                       <div>
                         <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600 }}>
-                          ENTRY SPEED
+                          {L('진입 속도', 'ENTRY SPEED')}
                         </div>
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600 }}>
                           {fmtSpeedVal(selectedCornerDetail.entry_speed)} {speedUnit}{' '}
@@ -2975,7 +2971,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       </div>
                       <div>
                         <div style={{ fontSize: '11px', color: 'var(--color-primary)', fontWeight: 600 }}>
-                          APEX MIN SPEED
+                          {L('에이펙스 최저 속도', 'APEX MIN SPEED')}
                         </div>
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600, color: 'var(--color-primary)' }}>
                           {fmtSpeedVal(selectedCornerDetail.apex_speed)} {speedUnit}{' '}
@@ -2986,7 +2982,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       </div>
                       <div>
                         <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600 }}>
-                          EXIT SPEED
+                          {L('탈출 속도', 'EXIT SPEED')}
                         </div>
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600 }}>
                           {fmtSpeedVal(selectedCornerDetail.exit_speed)} {speedUnit}{' '}
@@ -2997,7 +2993,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       </div>
                       <div>
                         <div style={{ fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600 }}>
-                          PEAK LATERAL LOAD
+                          {L('최대 횡G', 'PEAK LATERAL LOAD')}
                         </div>
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600 }}>
                           {selectedCornerDetail.max_g_lat}G
@@ -3015,28 +3011,28 @@ function Dashboard({ settings, setSettings, onExit }) {
           </div>
         </div>
       </section>
+      )}
 
-      {/* Band 4: White Editorial Canvas — Interactive Circuit Map & Sector Analysis */}
+      {/* Band 4: White Editorial Canvas — Interactive Circuit Map (track tab) & Sector Analysis (laps tab) */}
+      {(view === 'track' || view === 'laps') && (
       <section className="cb-band-light">
         <div className="dashboard-container">
-          <div className="grid-2">
+          <div>
             {/* Interactive Circuit Map */}
+            {view === 'track' && (
             <div className="card">
               <div className="card-header">
                 <div>
-                  <span className="badge-pill" style={{ marginBottom: '6px' }}>
-                    SPATIAL TELEMETRY
-                  </span>
                   <div style={{ fontSize: '20px', fontWeight: 600 }}>
                     {t.circuitMap}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '10px', fontSize: '12px', alignItems: 'center' }}>
                   <span style={{ color: 'var(--color-primary)', fontWeight: 600 }}>
-                    ● Racing Line
+                    ● {L('레이싱 라인', 'Racing line')}
                   </span>
                   <span style={{ color: 'var(--color-semantic-down)', fontWeight: 600 }}>
-                    ● Corner Apex (Click)
+                    ● {L('코너 (클릭)', 'Corner (click)')}
                   </span>
                 </div>
               </div>
@@ -3185,9 +3181,8 @@ function Dashboard({ settings, setSettings, onExit }) {
 
                       {/* Active Cars */}
                       {players.map((p) => {
-                        if (!p.current_telemetry || p.current_telemetry.length === 0) return null;
-                        const latestPt = p.current_telemetry[p.current_telemetry.length - 1];
-                        if (latestPt.x === undefined || latestPt.z === undefined) return null;
+                        const latestPt = p.pos || p.current_telemetry?.[p.current_telemetry.length - 1];
+                        if (!latestPt || latestPt.x === undefined || latestPt.z === undefined) return null;
                         const isYou = p.name && p.name.includes('(You)');
                         return (
                           <circle
@@ -3220,16 +3215,16 @@ function Dashboard({ settings, setSettings, onExit }) {
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                           <span style={{ fontWeight: 600, fontSize: '15px', color: '#ffffff' }}>
-                            {selectedCornerDetail.name} ({selectedCornerDetail.direction}) —{' '}
-                            {isLiveLapSelected ? `LIVE Lap ${current_lap}` : `Lap ${selectedLap?.lap}`}
+                            {selectedCornerDetail.name} ({dirName(selectedCornerDetail.direction)}) ·{' '}
+                            {isLiveLapSelected ? L(`${current_lap}랩 (주행 중)`, `LIVE lap ${current_lap}`) : L(`${selectedLap?.lap}랩`, `Lap ${selectedLap?.lap}`)}
                           </span>
                           <span className="mono-num" style={{ fontSize: '12px', color: 'var(--color-on-dark-soft)' }}>
-                            Brake @ {selectedCornerDetail.brake_point ? `${selectedCornerDetail.brake_point}m` : '-'} · Max {selectedCornerDetail.max_g_lat}G
+                            {L('브레이킹', 'Brake')} {selectedCornerDetail.brake_point ? `${selectedCornerDetail.brake_point}m` : '-'} · {L('최대', 'Max')} {selectedCornerDetail.max_g_lat}G
                           </span>
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', fontSize: '12px' }}>
                           <div>
-                            <div style={{ color: 'var(--color-on-dark-soft)' }}>Entry</div>
+                            <div style={{ color: 'var(--color-on-dark-soft)' }}>{L('진입', 'Entry')}</div>
                             <div className="mono-num" style={{ fontSize: '16px', fontWeight: 600 }}>
                               {fmtSpeedVal(selectedCornerDetail.entry_speed)} {speedUnit} · G{selectedCornerDetail.entry_gear}
                             </div>
@@ -3238,7 +3233,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                             </div>
                           </div>
                           <div>
-                            <div style={{ color: 'var(--color-primary)' }}>Apex</div>
+                            <div style={{ color: 'var(--color-primary)' }}>{L('에이펙스', 'Apex')}</div>
                             <div className="mono-num" style={{ fontSize: '16px', fontWeight: 600, color: '#60a5fa' }}>
                               {fmtSpeedVal(selectedCornerDetail.apex_speed)} {speedUnit} · G{selectedCornerDetail.apex_gear}
                             </div>
@@ -3247,7 +3242,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                             </div>
                           </div>
                           <div>
-                            <div style={{ color: 'var(--color-on-dark-soft)' }}>Exit</div>
+                            <div style={{ color: 'var(--color-on-dark-soft)' }}>{L('탈출', 'Exit')}</div>
                             <div className="mono-num" style={{ fontSize: '16px', fontWeight: 600 }}>
                               {fmtSpeedVal(selectedCornerDetail.exit_speed)} {speedUnit} · G{selectedCornerDetail.exit_gear}
                             </div>
@@ -3266,14 +3261,13 @@ function Dashboard({ settings, setSettings, onExit }) {
                 )}
               </div>
             </div>
+            )}
 
             {/* Sector Analysis Card */}
+            {view === 'laps' && (
             <div className="card">
               <div className="card-header">
                 <div>
-                  <span className="badge-pill" style={{ marginBottom: '6px' }}>
-                    SPLIT TIMING
-                  </span>
                   <div style={{ fontSize: '20px', fontWeight: 600 }}>
                     {t.sectorAnalysis}
                   </div>
@@ -3303,11 +3297,11 @@ function Dashboard({ settings, setSettings, onExit }) {
                     <table className="cb-table">
                       <thead>
                         <tr>
-                          <th style={{ textAlign: 'left' }}>Lap</th>
-                          <th style={{ textAlign: 'left' }}>Lap Time</th>
-                          <th style={{ textAlign: 'left' }}>Sector 1</th>
-                          <th style={{ textAlign: 'left' }}>Sector 2</th>
-                          <th style={{ textAlign: 'left' }}>Sector 3</th>
+                          <th style={{ textAlign: 'left' }}>{L('랩', 'Lap')}</th>
+                          <th style={{ textAlign: 'left' }}>{L('랩 타임', 'Lap Time')}</th>
+                          <th style={{ textAlign: 'left' }}>{L('섹터 1', 'Sector 1')}</th>
+                          <th style={{ textAlign: 'left' }}>{L('섹터 2', 'Sector 2')}</th>
+                          <th style={{ textAlign: 'left' }}>{L('섹터 3', 'Sector 3')}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -3321,7 +3315,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                               onClick={() => setSelectedLapId(h.lap)}
                             >
                               <td className="mono-num" style={{ fontWeight: 600 }}>
-                                Lap {h.lap}
+                                {L(`${h.lap}랩`, `Lap ${h.lap}`)}
                               </td>
                               <td
                                 className="mono-num"
@@ -3386,7 +3380,7 @@ function Dashboard({ settings, setSettings, onExit }) {
               {/* Sector Comparison Bar Chart */}
               <div>
                 <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-body)', marginBottom: '10px' }}>
-                  {t.sectorComparison} ({selectedLap ? `Lap ${selectedLap.lap}` : `Latest Lap`})
+                  {t.sectorComparison} ({selectedLap ? L(`${selectedLap.lap}랩`, `Lap ${selectedLap.lap}`) : L('최근 랩', 'latest lap')})
                 </div>
                 {sector_comparisons && sector_comparisons[`vs_${comparisonMode}`] ? (
                   (() => {
@@ -3406,7 +3400,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                     return (
                       <div>
                         <div style={{ marginBottom: '12px', fontSize: '14px', fontWeight: 600 }}>
-                          Lap {compData.lap} Total Delta:{' '}
+                          {L(`${compData.lap}랩 전체 차이`, `Lap ${compData.lap} total delta`)}{' '}
                           <span className={compData.lap_delta_ms <= 0 ? 'text-up' : 'text-down'}>
                             {compData.lap_delta_ms <= 0 ? '' : '+'}
                             {(compData.lap_delta_ms / 1000).toFixed(3)}s
@@ -3424,7 +3418,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                             }}
                           >
                             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', fontSize: '12px', fontWeight: 600 }}>
-                              <span>Sector {s.sector}</span>
+                              <span>{L(`섹터 ${s.sector}`, `Sector ${s.sector}`)}</span>
                               <span className={s.delta_ms <= 0 ? 'text-up' : 'text-down'}>
                                 {s.delta_ms <= 0 ? '' : '+'}
                                 {(s.delta_ms / 1000).toFixed(3)}s
@@ -3433,7 +3427,7 @@ function Dashboard({ settings, setSettings, onExit }) {
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
                               <span style={{ fontSize: '11px', width: '40px', color: 'var(--color-muted)' }}>
-                                YOU
+                                {L('나', 'YOU')}
                               </span>
                               <div style={{ flex: 1, height: '8px', backgroundColor: 'var(--color-surface-strong)', borderRadius: 'var(--rounded-pill)', overflow: 'hidden' }}>
                                 <div
@@ -3452,7 +3446,7 @@ function Dashboard({ settings, setSettings, onExit }) {
 
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                               <span style={{ fontSize: '11px', width: '40px', color: 'var(--color-muted)' }}>
-                                RIVAL
+                                {L('상대', 'RIVAL')}
                               </span>
                               <div style={{ flex: 1, height: '8px', backgroundColor: 'var(--color-surface-strong)', borderRadius: 'var(--rounded-pill)', overflow: 'hidden' }}>
                                 <div
@@ -3480,12 +3474,65 @@ function Dashboard({ settings, setSettings, onExit }) {
                 )}
               </div>
             </div>
+            )}
           </div>
         </div>
       </section>
+      )}
     </div>
   );
 }
+
+// ---- Setup screen. One decision first (LIVE or replay), then a short list of switches, then Start.
+// Labels are kept to a few words; the "?" next to a row holds the one detail a player may need.
+const SETUP_TEXT = {
+  ko: {
+    heading: '세션 시작',
+    live: 'LIVE', liveSub: '게임에 연결',
+    replay: '리플레이', replaySub: '녹화 다시 보기', replayNone: '녹화 없음',
+    gameMatch: '게임의 텔레메트리 설정과 같게',
+    port: 'UDP 포트', rate: '전송 주기',
+    circuit: '서킷', session: '세션', lap: '랩', allLaps: '전체 랩', speed: '배속',
+    sessions: '세션', laps: '랩',
+    radio: '엔지니어 무전', radioSub: '랩 분석과 전략을 음성으로',
+    soon: '준비 중',
+    overlay: 'TV 오버레이', overlaySub: '게임 화면 위 중계 그래픽',
+    overlayHelp: '게임을 창 모드(전체 화면)로 실행해야 보여요. Ctrl+Alt+H 표시/숨김 · Ctrl+Alt+E 배치 편집',
+    tv: {
+      needs_install: '설치 필요 · 약 370MB', installing: '설치 중…', waiting: '게임 대기 중',
+      starting: '시작 중…', ready: '게임 대기 중', live: '표시 중', error: '오류',
+    },
+    install: '설치',
+    rec: '녹화 저장', recOn: '리플레이로 다시 볼 수 있어요', recOff: '세션이 끝나면 지워져요',
+    recHelp: '주행 1분에 약 45MB를 써요.',
+    units: '단위',
+    startLive: 'LIVE 시작', startReplay: '리플레이 시작',
+    navStart: '세션', navQa: 'QA 테스트', navMap: '코너 맵',
+  },
+  en: {
+    heading: 'Start a session',
+    live: 'LIVE', liveSub: 'Connect to the game',
+    replay: 'Replay', replaySub: 'Watch a recording', replayNone: 'No recordings',
+    gameMatch: 'Same as the game\'s telemetry settings',
+    port: 'UDP port', rate: 'Send rate',
+    circuit: 'Circuit', session: 'Session', lap: 'Lap', allLaps: 'All laps', speed: 'Speed',
+    sessions: 'sessions', laps: 'laps',
+    radio: 'Engineer radio', radioSub: 'Lap review and strategy by voice',
+    soon: 'coming soon',
+    overlay: 'TV overlay', overlaySub: 'Broadcast graphics over the game',
+    overlayHelp: 'The game must run in windowed (fullscreen) mode. Ctrl+Alt+H show/hide · Ctrl+Alt+E edit layout',
+    tv: {
+      needs_install: 'Install needed · ~370 MB', installing: 'Installing…', waiting: 'Waiting for the game',
+      starting: 'Starting…', ready: 'Waiting for the game', live: 'On screen', error: 'Error',
+    },
+    install: 'Install',
+    rec: 'Keep recordings', recOn: 'Sessions can be replayed later', recOff: 'Deleted when the session ends',
+    recHelp: 'About 45 MB per minute of driving.',
+    units: 'Units',
+    startLive: 'Start LIVE', startReplay: 'Start replay',
+    navStart: 'Session', navQa: 'QA test', navMap: 'Corner map',
+  },
+};
 
 function SetupPage({ onStart }) {
   const [page, setPage] = useState('setup');   // 'setup' | 'qa' (QA tab: TV overlay check)
@@ -3506,7 +3553,7 @@ function SetupPage({ onStart }) {
   const [replaySpeed, setReplaySpeed] = useState(2.0);
   // "Keep recordings" (backend state_mgmt/recordings.py): OFF deletes a session's recording when it ends
   const [rec, setRec] = useState(null);   // { keep, total_mb } — null when the backend has no /api/recordings
-  const t = i18n[language];
+  const s = SETUP_TEXT[language] || SETUP_TEXT.en;
 
   useEffect(() => {
     fetch('http://localhost:8080/api/recordings')
@@ -3544,151 +3591,128 @@ function SetupPage({ onStart }) {
     availableReplays.find((c) => c.id === replayCircuit) ||
     (availableReplays.length > 0 ? availableReplays[0] : null);
   const circuitSessions = (currentCircuitObj && currentCircuitObj.sessions) || [];
-  const currentSessionObj = circuitSessions.find((s) => s.uid === replaySession) || null;
+  const currentSessionObj = circuitSessions.find((x) => x.uid === replaySession) || null;
 
   useEffect(() => {
-    if (circuitSessions.length > 0 && !circuitSessions.some((s) => s.uid === replaySession)) {
+    if (circuitSessions.length > 0 && !circuitSessions.some((x) => x.uid === replaySession)) {
       const longest = circuitSessions.reduce((a, b) => (b.frames > a.frames ? b : a));
       setReplaySession(longest.uid);
       setReplayLap('all');
     }
   }, [replayCircuit, availableReplays]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const hasReplays = availableReplays.length > 0;
+  const lapChoices =
+    currentSessionObj && currentSessionObj.laps && currentSessionObj.laps.length > 0
+      ? currentSessionObj.laps
+      : currentCircuitObj && currentCircuitObj.files
+      ? currentCircuitObj.files.map((f) => f.lap)
+      : [];
+  const tvOn = !!tv.st?.enabled;
+  const tvStatus = tvOn ? s.tv[tv.state] : null;
+  const tvDot = TV_DOT[tv.state] || '#f5a623';
+  const start = () =>
+    onStart({
+      port, tts, units, updateRate, voice, language,
+      useRawReplay, replayCircuit, replaySession, replayLap, replaySpeed,
+    });
+
   return (
     <div style={{ minHeight: '100vh', backgroundColor: 'var(--color-canvas)' }}>
-      {/* Coinbase Top Nav */}
       <header className="cb-top-nav">
         <div className="cb-top-nav-inner">
           <div className="cb-brand">
             <span className="cb-brand-mark">F1</span>
-            <span>Race Engineer</span>
+            <span className="cb-brand-name">Race Engineer</span>
           </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="setup-nav">
             <button
               type="button"
               onClick={() => setPage('setup')}
               className={`btn-secondary-light ${page === 'setup' ? 'active' : ''}`}
             >
-              {t.tabSetup}
+              {s.navStart}
             </button>
             <button
               type="button"
               onClick={() => setPage('qa')}
               className={`btn-secondary-light ${page === 'qa' ? 'active' : ''}`}
             >
-              {t.tabQa}
+              {s.navQa}
+            </button>
+            <button type="button" onClick={() => setCornerMapOpen(true)} className="btn-secondary-light">
+              {s.navMap}
             </button>
           </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              onClick={() => setLanguage('ko')}
-              className={`btn-secondary-light ${language === 'ko' ? 'active' : ''}`}
-            >
-              한국어
-            </button>
-            <button
-              onClick={() => setLanguage('en')}
-              className={`btn-secondary-light ${language === 'en' ? 'active' : ''}`}
-            >
-              English
-            </button>
-          </div>
+          <Segmented
+            label="Language"
+            value={language}
+            onChange={setLanguage}
+            options={[['ko', '한국어'], ['en', 'EN']]}
+          />
         </div>
       </header>
 
       {page === 'qa' ? (
         <QaPage language={language} />
       ) : (
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          padding: '48px 20px 80px',
-        }}
-      >
-        <div style={{ textAlign: 'center', maxWidth: '640px', marginBottom: '36px' }}>
-          <span className="badge-pill" style={{ marginBottom: '12px' }}>
-            F1 26 TELEMETRY ANALYTICS
-          </span>
-          <h1 className="hero-heading" style={{ fontSize: '48px', marginBottom: '12px' }}>
-            {t.title}
-          </h1>
-          <p style={{ color: 'var(--color-body)', fontSize: '16px', margin: 0 }}>
-            {t.subtitle}
-          </p>
+      <main className="setup">
+        <h1 className="setup-title">{s.heading}</h1>
+
+        <div className="mode-pick" role="radiogroup" aria-label={s.heading}>
           <button
-            onClick={() => setCornerMapOpen(true)}
-            className="btn-secondary-light"
-            style={{ marginTop: '20px' }}
+            type="button"
+            role="radio"
+            aria-checked={!useRawReplay}
+            className={`mode-card ${!useRawReplay ? 'is-on' : ''}`}
+            onClick={() => setUseRawReplay(false)}
           >
-            🗺 Corner Map
+            <span className="mode-name"><span className="mode-dot live" />{s.live}</span>
+            <span className="mode-sub">{s.liveSub}</span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={useRawReplay}
+            disabled={!hasReplays}
+            className={`mode-card ${useRawReplay ? 'is-on' : ''}`}
+            onClick={() => setUseRawReplay(true)}
+          >
+            <span className="mode-name"><span className="mode-dot replay" />{s.replay}</span>
+            <span className="mode-sub">{hasReplays ? s.replaySub : s.replayNone}</span>
           </button>
         </div>
 
-        <div className="card" style={{ width: '100%', maxWidth: '600px', marginBottom: '24px' }}>
-          <h2 className="card-header" style={{ fontSize: '20px', marginBottom: '24px' }}>
-            {t.sessionSetup}
-          </h2>
-
-          {/* Recorded Telemetry Replay Mode */}
-          <div
-            style={{
-              padding: '20px',
-              backgroundColor: 'var(--color-surface-soft)',
-              borderRadius: 'var(--rounded-lg)',
-              border: '1.5px solid var(--color-primary)',
-              marginBottom: '20px',
-            }}
-          >
-            {/* Connection mode: LIVE (the game, default; the engineer radio needs it) or REPLAY (recordings) */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '16px', color: 'var(--color-ink)' }}>
-                  {t.modeTitle}
+        <section className="setup-panel">
+          {!useRawReplay ? (
+            <>
+              <div className="setup-caption">{s.gameMatch}</div>
+              <div className="setup-fields two">
+                <label className="field">
+                  <span>{s.port}</span>
+                  <input
+                    type="number"
+                    value={port}
+                    onChange={(e) => setPort(Number(e.target.value))}
+                    className="cb-input mono-num"
+                  />
+                </label>
+                <div className="field">
+                  <span>{s.rate}</span>
+                  <Segmented
+                    label={s.rate}
+                    value={updateRate}
+                    onChange={setUpdateRate}
+                    options={[[30, '30 Hz'], [60, '60 Hz']]}
+                  />
                 </div>
-                <div style={{ fontSize: '13px', color: 'var(--color-body)', marginTop: '4px' }}>
-                  {useRawReplay ? t.useRawReplayDesc : t.liveDesc}
-                </div>
-                {availableReplays.length === 0 && (
-                  <div style={{ fontSize: '12px', color: 'var(--color-ink)', marginTop: '6px' }}>
-                    {t.replayNoneHint}
-                  </div>
-                )}
               </div>
-              <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-                <button
-                  onClick={() => setUseRawReplay(false)}
-                  className={`btn-secondary-light ${!useRawReplay ? 'active' : ''}`}
-                >
-                  🔴 LIVE
-                </button>
-                <button
-                  onClick={() => setUseRawReplay(true)}
-                  disabled={availableReplays.length === 0}
-                  title={availableReplays.length === 0 ? t.replayNone : undefined}
-                  className={`btn-secondary-light ${useRawReplay ? 'active' : ''}`}
-                >
-                  {t.replayModeBadge}
-                </button>
-              </div>
-            </div>
-
-            {useRawReplay && (
-              <div
-                style={{
-                  marginTop: '16px',
-                  paddingTop: '16px',
-                  borderTop: '1px solid var(--color-hairline)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
-                }}
-              >
-                <div>
-                  <label style={{ display: 'block', marginBottom: '6px', fontSize: '12px', color: 'var(--color-body)', fontWeight: 600 }}>
-                    {t.replayCircuit}
-                  </label>
+            </>
+          ) : (
+            <>
+              <div className="setup-fields two">
+                <label className="field">
+                  <span>{s.circuit}</span>
                   <select
                     value={replayCircuit}
                     onChange={(e) => {
@@ -3696,28 +3720,15 @@ function SetupPage({ onStart }) {
                       setReplayLap('all');
                     }}
                     className="cb-select"
-                    style={{ width: '100%' }}
                   >
-                    {availableReplays.length > 0 ? (
-                      availableReplays.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                          {c.sessions && c.sessions.length > 0
-                            ? ` (${c.sessions.length} Sessions)`
-                            : ` (${c.files.length} Completed Laps)`}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="">{t.replayNone}</option>
-                    )}
+                    {availableReplays.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
                   </select>
-                </div>
-
+                </label>
                 {circuitSessions.length > 0 && (
-                  <div>
-                    <label style={{ display: 'block', marginBottom: '6px', fontSize: '12px', color: 'var(--color-body)', fontWeight: 600 }}>
-                      {t.replaySession}
-                    </label>
+                  <label className="field">
+                    <span>{s.session}</span>
                     <select
                       value={replaySession}
                       onChange={(e) => {
@@ -3725,269 +3736,110 @@ function SetupPage({ onStart }) {
                         setReplayLap('all');
                       }}
                       className="cb-select"
-                      style={{ width: '100%' }}
                     >
-                      {circuitSessions.map((s) => (
-                        <option key={s.uid} value={s.uid}>
-                          {s.label}
-                          {s.laps && s.laps.length > 0
-                            ? ` · Lap ${s.laps[0]}–${s.laps[s.laps.length - 1]}`
-                            : ''}
+                      {circuitSessions.map((x) => (
+                        <option key={x.uid} value={x.uid}>
+                          {x.label}
+                          {x.laps && x.laps.length > 0 ? ` · ${x.laps.length} ${s.laps}` : ''}
                         </option>
                       ))}
                     </select>
-                  </div>
+                  </label>
                 )}
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div>
-                    <label style={{ display: 'block', marginBottom: '6px', fontSize: '12px', color: 'var(--color-body)', fontWeight: 600 }}>
-                      {t.replayLap}
-                    </label>
-                    <select
-                      value={replayLap}
-                      onChange={(e) => setReplayLap(e.target.value)}
-                      className="cb-select"
-                      style={{ width: '100%' }}
-                    >
-                      <option value="all">{t.replayAllLaps}</option>
-                      {currentSessionObj && currentSessionObj.laps && currentSessionObj.laps.length > 0
-                        ? currentSessionObj.laps.map((l) => (
-                            <option key={l} value={String(l)}>
-                              Lap {l}
-                            </option>
-                          ))
-                        : currentCircuitObj && currentCircuitObj.files
-                        ? currentCircuitObj.files.map((f) => (
-                            <option key={f.filename} value={String(f.lap)}>
-                              Lap {f.lap} ({f.size_mb} MB)
-                            </option>
-                          ))
-                        : [1, 2, 3, 4, 5, 6, 7, 8, 9].map((l) => (
-                            <option key={l} value={String(l)}>
-                              Lap {l}
-                            </option>
-                          ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', marginBottom: '6px', fontSize: '12px', color: 'var(--color-body)', fontWeight: 600 }}>
-                      {t.replaySpeed}
-                    </label>
-                    <select
-                      value={replaySpeed}
-                      onChange={(e) => setReplaySpeed(Number(e.target.value))}
-                      className="cb-select"
-                      style={{ width: '100%' }}
-                    >
-                      <option value={1.0}>1x (Real-time)</option>
-                      <option value={2.0}>2x (Recommended)</option>
-                      <option value={4.0}>4x (Fast)</option>
-                      <option value={8.0}>8x (Ultra Fast)</option>
-                    </select>
-                  </div>
+              </div>
+              <div className="setup-fields two">
+                <label className="field">
+                  <span>{s.lap}</span>
+                  <select value={replayLap} onChange={(e) => setReplayLap(e.target.value)} className="cb-select">
+                    <option value="all">{s.allLaps}</option>
+                    {lapChoices.map((l) => (
+                      <option key={l} value={String(l)}>Lap {l}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="field">
+                  <span>{s.speed}</span>
+                  <Segmented
+                    label={s.speed}
+                    value={replaySpeed}
+                    onChange={setReplaySpeed}
+                    options={[[1, '1x'], [2, '2x'], [4, '4x'], [8, '8x']]}
+                  />
                 </div>
               </div>
+            </>
+          )}
+        </section>
+
+        <section className="setup-list">
+          <div className="setup-row">
+            <div className="setup-row-text">
+              <div className="setup-row-name">{s.radio}</div>
+              <div className="setup-row-sub">{s.radioSub}</div>
+            </div>
+            {tts && (
+              <select
+                value={voice}
+                onChange={(e) => setVoice(e.target.value)}
+                className="cb-select setup-row-select"
+                aria-label={s.radio}
+              >
+                <option value="redbull">Red Bull</option>
+                <option value="bono" disabled>Mercedes ({s.soon})</option>
+                <option value="adami" disabled>Ferrari ({s.soon})</option>
+              </select>
             )}
+            <Switch on={tts} onChange={setTts} label={s.radio} />
           </div>
 
-          {/* Keep recordings: OFF (default) deletes a session's recording when the next session starts / the app closes */}
-          {rec && (
-            <div
-              style={{
-                padding: '16px 20px',
-                backgroundColor: 'var(--color-surface-soft)',
-                borderRadius: 'var(--rounded-lg)',
-                border: rec.keep ? '1.5px solid var(--color-primary)' : '1px solid var(--color-hairline)',
-                marginBottom: '20px',
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: '15px', color: 'var(--color-ink)' }}>{t.keepRec}</div>
-                  <div style={{ fontSize: '13px', color: 'var(--color-body)', marginTop: '4px' }}>
-                    {rec.keep ? t.keepRecOn : t.keepRecOff}
-                  </div>
-                  <div className="mono-num" style={{ fontSize: '12px', color: 'var(--color-muted)', marginTop: '4px' }}>
-                    {t.keepRecDisk}: {rec.total_mb} MB
-                  </div>
-                </div>
-                <button
-                  onClick={toggleKeepRecordings}
-                  className={`btn-secondary-light ${rec.keep ? 'active' : ''}`}
-                >
-                  {rec.keep ? 'ON' : 'OFF'}
-                </button>
+          <div className="setup-row">
+            <div className="setup-row-text">
+              <div className="setup-row-name">{s.overlay}<Help text={s.overlayHelp} /></div>
+              <div className="setup-row-sub">
+                {tvStatus ? (
+                  <>
+                    <span style={{ color: tvDot }}>●</span> {tvStatus}
+                    {tv.state === 'error' && tv.st?.error ? ` · ${tv.st.error}` : ''}
+                  </>
+                ) : (
+                  s.overlaySub
+                )}
               </div>
+            </div>
+            {tv.state === 'needs_install' && (
+              <button type="button" onClick={tv.install} className="btn-secondary-light">{s.install}</button>
+            )}
+            <Switch on={tvOn} onChange={(on) => tv.setEnabled(on)} label={s.overlay} />
+          </div>
+
+          {rec && (
+            <div className="setup-row">
+              <div className="setup-row-text">
+                <div className="setup-row-name">{s.rec}<Help text={s.recHelp} /></div>
+                <div className="setup-row-sub">{rec.keep ? s.recOn : s.recOff}</div>
+              </div>
+              <span className="setup-row-meta mono-num">{rec.total_mb} MB</span>
+              <Switch on={rec.keep} onChange={toggleKeepRecordings} label={s.rec} />
             </div>
           )}
 
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600, fontSize: '14px' }}>
-              {t.udpPort}
-            </label>
-            <input
-              type="number"
-              value={port}
-              onChange={(e) => setPort(Number(e.target.value))}
-              className="cb-input mono-num"
-              style={{ width: '100%' }}
+          <div className="setup-row">
+            <div className="setup-row-text">
+              <div className="setup-row-name">{s.units}</div>
+            </div>
+            <Segmented
+              label={s.units}
+              value={units}
+              onChange={setUnits}
+              options={[['metric', 'km/h · °C'], ['imperial', 'mph · °F']]}
             />
-            <div style={{ fontSize: '12px', color: 'var(--color-muted)', marginTop: '6px' }}>
-              {t.udpDesc}
-            </div>
           </div>
+        </section>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '20px' }}>
-            <div>
-              <label style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '13px' }}>
-                {t.updateRate}
-              </label>
-              <select
-                value={updateRate}
-                onChange={(e) => setUpdateRate(Number(e.target.value))}
-                className="cb-select"
-                style={{ width: '100%' }}
-              >
-                <option value={30}>30 Hz</option>
-                <option value={60}>60 Hz</option>
-              </select>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '13px' }}>
-                {t.units}
-              </label>
-              <select
-                value={units}
-                onChange={(e) => setUnits(e.target.value)}
-                className="cb-select"
-                style={{ width: '100%' }}
-              >
-                <option value="metric">Metric (km/h, °C)</option>
-                <option value="imperial">Imperial (mph, °F)</option>
-              </select>
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '16px',
-              backgroundColor: 'var(--color-surface-soft)',
-              borderRadius: 'var(--rounded-md)',
-              border: '1px solid var(--color-hairline-soft)',
-              marginBottom: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '15px' }}>📺 {t.overlay}</div>
-                <div style={{ fontSize: '12px', color: 'var(--color-body)', marginTop: '2px' }}>
-                  {t.overlayDesc}
-                </div>
-                <div
-                  style={{
-                    fontSize: '12px',
-                    marginTop: '6px',
-                    color: TV_DOT[tv.state] || (tv.st?.enabled ? '#f5a623' : 'var(--color-body)'),
-                  }}
-                >
-                  ● {tvText(language, tv.state)[1]}
-                  {tv.state === 'error' && tv.st?.error ? ` (${tv.st.error})` : ''}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
-                {tv.state === 'needs_install' && (
-                  <button onClick={tv.install} className="btn-secondary-light">
-                    {language === 'ko' ? '설치' : 'Install'}
-                  </button>
-                )}
-                <button
-                  onClick={() => tv.setEnabled(!tv.st?.enabled)}
-                  className={`btn-secondary-light ${tv.st?.enabled ? 'active' : ''}`}
-                >
-                  {tv.st?.enabled ? 'ON' : 'OFF'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div
-            style={{
-              padding: '16px',
-              backgroundColor: 'var(--color-surface-soft)',
-              borderRadius: 'var(--rounded-md)',
-              border: '1px solid var(--color-hairline-soft)',
-              marginBottom: '12px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '15px' }}>{t.tts}</div>
-                <div style={{ fontSize: '12px', color: 'var(--color-body)', marginTop: '2px' }}>
-                  {t.ttsDesc}
-                </div>
-              </div>
-              <button
-                onClick={() => setTts(!tts)}
-                className={`btn-secondary-light ${tts ? 'active' : ''}`}
-              >
-                {tts ? 'ON' : 'OFF'}
-              </button>
-            </div>
-
-            {tts && (
-              <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--color-hairline)' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--color-body)' }}>
-                  {t.persona}
-                </label>
-                <select
-                  value={voice}
-                  onChange={(e) => setVoice(e.target.value)}
-                  className="cb-select"
-                  style={{ width: '100%' }}
-                >
-                  <option value="redbull">Red Bull Engineer — Red Bull Racing</option>
-                  <option value="bono" disabled>Bono (Peter Bonnington) — Mercedes-AMG ({t.comingSoon})</option>
-                  <option value="adami" disabled>Ricky (Riccardo Adami) — Scuderia Ferrari ({t.comingSoon})</option>
-                </select>
-
-                <div style={{ marginTop: '14px', fontSize: '12px', fontWeight: 600, color: 'var(--color-body)' }}>
-                  {t.radioPlanTitle}
-                </div>
-                <ul style={{ margin: '6px 0 0', paddingLeft: '18px', fontSize: '12px', color: 'var(--color-body)', lineHeight: 1.6 }}>
-                  {t.radioPlan.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <button
-          onClick={() =>
-            onStart({
-              port,
-              tts,
-              units,
-              updateRate,
-              voice,
-              language,
-              useRawReplay,
-              replayCircuit,
-              replaySession,
-              replayLap,
-              replaySpeed,
-            })
-          }
-          className="btn-pill-cta"
-          style={{ width: '100%', maxWidth: '600px' }}
-        >
-          {useRawReplay ? t.startReplay : t.startLive}
+        <button type="button" onClick={start} className="btn-pill-cta setup-start">
+          {useRawReplay ? s.startReplay : s.startLive}
         </button>
-      </div>
+      </main>
       )}
       <CornerMapModal open={cornerMapOpen} onClose={() => setCornerMapOpen(false)} language={language} />
     </div>

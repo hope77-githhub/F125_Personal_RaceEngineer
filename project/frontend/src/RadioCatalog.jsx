@@ -11,30 +11,28 @@ const API =
 
 const T = {
   ko: {
-    title: '엔지니어 무전 상황',
-    intro: '엔지니어가 어떤 상황에서 무슨 말을 하는지 주제별로 보고 예시를 들어 볼 수 있어요. LIVE 대시보드가 열려 있으면 "대시보드로 보내기"로 실제 무전처럼(차임·무전 필터·TV 오버레이 카드) 재생돼요.',
-    summary: (s, l, m) => `상황 ${s}개 · 문구 ${l}개` + (m ? ` · 음성 파일이 아직 없는 문구 ${m}개` : ' · 모든 문구에 음성 파일 있음'),
+    title: '무전 목록',
+    summary: (s, l, m) => `상황 ${s} · 문구 ${l}` + (m ? ` · 음성 없음 ${m}` : ''),
     all: '전체',
     when: '나오는 조건',
     play: '듣기',
     stop: '정지',
     send: '대시보드로 보내기',
-    noAudio: '음성 없음 (자막만)',
+    noAudio: '음성 없음',
     sessions: { practice: '프랙티스', qualifying: '퀄리파잉', race: '레이스' },
     priority: (p) => (p >= 100 ? '최우선' : p >= 85 ? '긴급' : p >= 70 ? '중요' : p >= 50 ? '보통' : '분위기'),
     offline: '백엔드(8080)에 연결되지 않았어요.',
     sent: '보냈어요',
   },
   en: {
-    title: 'Engineer radio situations',
-    intro: 'What the engineer says and when, by topic, with an example of each call. With a LIVE dashboard open, "Send to dashboard" plays it like a real call (chime, radio filter, TV overlay card).',
-    summary: (s, l, m) => `${s} situations · ${l} lines` + (m ? ` · ${m} lines without a voice file yet` : ' · every line has a voice file'),
+    title: 'Radio calls',
+    summary: (s, l, m) => `${s} situations · ${l} lines` + (m ? ` · ${m} without audio` : ''),
     all: 'All',
     when: 'When',
     play: 'Play',
     stop: 'Stop',
     send: 'Send to dashboard',
-    noAudio: 'No audio (text only)',
+    noAudio: 'No audio',
     sessions: { practice: 'Practice', qualifying: 'Qualifying', race: 'Race' },
     priority: (p) => (p >= 100 ? 'Critical' : p >= 85 ? 'Urgent' : p >= 70 ? 'Important' : p >= 50 ? 'Normal' : 'Colour'),
     offline: 'No connection to the backend (8080).',
@@ -116,7 +114,6 @@ export default function RadioCatalog({ language = 'ko' }) {
   return (
     <div className="card" style={{ marginTop: '20px' }}>
       <h2 className="card-header" style={{ fontSize: '18px', marginBottom: '6px' }}>{t.title}</h2>
-      <p style={{ color: 'var(--color-body)', fontSize: '13px', margin: '0 0 6px' }}>{t.intro}</p>
       <div style={{ fontSize: '12px', fontWeight: 600, color: data.missing ? '#b7791f' : 'var(--color-muted)', marginBottom: '12px' }}>
         {t.summary(count, data.lines, data.missing)}
       </div>
@@ -133,7 +130,7 @@ export default function RadioCatalog({ language = 'ko' }) {
           <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-ink)', margin: '0 0 6px' }}>
             {ko ? tp.title : tp.topic}
             <span style={{ fontWeight: 400, color: 'var(--color-muted)', marginLeft: '8px', fontSize: '12px' }}>
-              backend/radio/lines/{tp.topic}.py · {tp.lines}{tp.missing ? ` (−${tp.missing})` : ''}
+              {tp.situations.length}
             </span>
           </div>
           {tp.situations.map((sit) => (
