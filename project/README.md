@@ -11,7 +11,7 @@
 ## 📸 대시보드 프리뷰 (UI Highlights)
 
 ### 1. 세션 환경 설정 및 리플레이 모드 (Session Configuration)
-![Session Configuration](docs/images/01_session_configuration.png)
+![Session Configuration](docs/images/ui_setup_ko.png)
 * **Recorded Telemetry Replay**: 백엔드에 축적된 실제 주행 데이터셋(Catalunya 9 Laps, Austria 등)을 1x(실시간) ~ 8x 배속으로 선택하여 완주 랩들을 즉시 리플레이 시뮬레이션.
 * **실시간 UDP 수신 설정**: 로컬 포트(`20777`), 갱신 주기(`30Hz` / `60Hz`), 표시 단위(`Metric km/h, °C` / `Imperial mph, °F`) 설정.
 * **다국어 및 AI 페르소나**: 한국어 / 영어 지원, 레드불 엔지니어(Red Bull Engineer), Bono, Ricky 선택 지원.

@@ -24,8 +24,11 @@
 
 ## ✨ What it does
 * **🎧 A race engineer on the team radio** — 73 race situations, from the formation lap to the chequered flag: places won and lost, the gap ahead and behind and how it changes, where you are quicker than the car ahead, pit window and box calls with your rejoin position, safety car and flags, penalties, damage, fuel, battery, rain, laps to go. After a lap he tells you how far off your best it was and which turn cost the time and why. Ask him questions ("Can I catch the car ahead?") in Korean or English.
-* **📺 Broadcast TV graphics over the game** — timing tower, lap cards, fastest-lap banner, flags and safety-car delta, a team radio card, and a halo HUD laid onto the car, drawn transparently on top of the game window.
-* **📊 Live dashboard** — lap and sector times, tyre wear and temperatures, setup, and a turn-by-turn table (entry / apex / exit speed, gear, pedals, braking point, G) against the car ahead and the leader. Practice setup analysis against the fastest car.
+* **📺 Broadcast TV graphics over the game** — timing tower, lap cards, a car status card (tyre wear, fuel margin, damage), fastest-lap banner, flags and safety-car delta, a team radio card, and a halo HUD laid onto the car, drawn transparently on top of the game window.
+* **📊 Live dashboard** — four tabs (Live · Lap analysis · Circuit map · Car): a lap summary with best lap, average pace, theoretical best, consistency and a lap-by-lap pace chart, lap and sector times, tyre wear and temperatures, setup, and a turn-by-turn table (entry / apex / exit speed, gear, pedals, braking point, G) against the car ahead and the leader. Practice setup analysis against the fastest car.
+  * **Live delta** — how far the lap in progress is ahead of or behind your best lap right now, the lap time it is heading for, and whether the lap you just finished is a new best.
+  * **Lap comparison** — two laps laid over each other on a distance axis (speed, running time difference, throttle, brake), with the three turns that cost the most time ranked, and why (apex and exit speed, braking point).
+  * **Stint forecast** — tyre wear per lap, the wear expected at the flag, laps left to 70 %, the fuel margin, and one line saying whether you need to pit.
 * **🗺 Corner maps for 24 tracks** and **⏪ replays** of your recorded sessions without the game.
 
 ## 🧭 How it works
@@ -53,7 +56,7 @@ python project/run_app.py
 The browser opens at `http://localhost:8080` (add `--no-browser` to stop that).
 
 1. **In the game** (Settings → Telemetry): UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate **60 Hz**.
-2. **In the app**: keep **🔴 LIVE** selected and the engineer voice (TTS) on, then click **Start LIVE**.
+2. **In the app**: keep **LIVE** selected and the **Engineer radio** switch on, then click **Start LIVE**.
 3. Start a Practice, Qualifying or Race session. Keep the dashboard open: it plays the radio.
 
 **Standalone .exe:** run `project/build.bat` (cx_Freeze). It builds `project/build/F1RaceEngineer/F1RaceEngineer.exe`, which runs without Python; close its console window to quit. The TV overlay still needs Node.js on PATH.
@@ -96,22 +99,23 @@ The session type comes from the game. As on real team radio, urgent calls (safet
 Based on [f1-25-tv-overlay](https://github.com/thenotrealuser/f1-25-tv-overlay) (MIT), included in `project/overlay/`.
 
 1. Install **Node.js 18+** and set the game to **borderless / windowed fullscreen**.
-2. It is **on by default** and appears as soon as the game sends telemetry. Turn it on or off with **📺 TV Overlay** on the setup screen or **📺 TV** in the dashboard. The overlay window (Electron, ~370 MB) downloads once, when you click **Install**.
-3. Hotkeys: **Ctrl+Alt+H** show / hide · **Ctrl+Alt+E** edit layout · **Ctrl+Alt+A** fit the halo to your car. Settings: `http://127.0.0.1:8090/control`.
+2. It is **on by default** and appears as soon as the game sends telemetry. Turn it on or off with the **TV overlay** switch on the start screen or **📺 TV** in the dashboard. The overlay window (Electron, ~370 MB) downloads once, when you click **Install**.
+3. Hotkeys: **Ctrl+Alt+H** show / hide · **Ctrl+Alt+E** edit layout · **Ctrl+Alt+A** fit the halo to your car · **Ctrl+Alt+C** car status card · **Ctrl+Alt+R** compact tower. Settings: `http://127.0.0.1:8090/control`.
 
 What it shows:
-* **Timing tower** — in a race the gap column switches every 5 s between the interval to the car ahead and the gap to the leader; lapped cars show **+1 LAP**. In practice and qualifying it shows best laps, live lap clocks and the qualifying cut.
+* **Timing tower** — in a race the gap column switches every 5 s between the interval to the car ahead and the gap to the leader; lapped cars show **+1 LAP**. When places change the rows slide past each other as on the broadcast, the car that gained flashing green and the one that lost flashing red. In practice and qualifying it shows best laps, live lap clocks and the qualifying cut. **Compact tower** (off by default) keeps only the leader and the two cars either side of you, so less of the track edge is covered.
+* **Car status card** — in practice and races, under your lap card: wear of the four tyres (yellow from 40 %, red from 60 %), the fuel margin in laps in a race, and bodywork damage only when there is some. No need to open the in-game MFD.
 * **Halo HUD** — speed in km/h and mph, gear, RPM, brake and throttle, battery, boost and overtake mode, active aero (DRS before 2026), the next turn. Made for the TV-pod camera; it fits itself to each team's car.
-* **Smooth motion** — the game sends 60 updates a second but they arrive unevenly. The overlay draws every screen refresh and interpolates speed, RPM, pedals, battery, gaps and the lap and session clocks between updates, predicting a short way ahead when an update is late, so nothing steps or freezes.
+* **Smooth motion** — the game sends 60 updates a second but they arrive unevenly. The overlay draws up to 60 times a second, rewrites only the parts that changed, and interpolates speed, RPM, pedals, battery, gaps and the lap and session clocks between updates, predicting a short way ahead when an update is late, so nothing steps or freezes. Each update is pushed to the screen as it arrives and the smoothing delay adapts to the update rate, so what you see is on average about 0.03 s behind the game (at 60 Hz; about 0.06 s before).
 * **Team radio card** — while the engineer talks: your surname, car number and a waveform in the team colour, the team logo, and the message, typed out during the radio chime so it is complete when the voice starts.
-* **Steps aside** — while your car is in the garage or the pit lane, and 3 s after the game stops sending data (menus, game closed).
+* **Steps aside** — while the game is paused, while your car is in the garage or the pit lane, and 3 s after the game stops sending data (menus, game closed).
 * Official logos and fonts are not included; drop your own into `project/overlay/local-assets/`.
 
 The game sends UDP to one port only, so the app receives on 20777 and forwards every packet to the overlay on 20778 the moment it arrives. Replays feed the overlay too.
 
 ## ⏪ Replay
-* After driving live, choose **Replay** on the setup screen and pick **circuit → session → lap**.
-* Recordings (`project/backend/data/circuit_<track>/lap*.jsonl`, ~200 MB per session) are not in the repository and are **deleted automatically** when the next session starts or the app closes. To keep them, send `POST http://localhost:8080/api/recordings` with `{"keep": true}`.
+* After driving live, choose **Replay** on the start screen and pick **circuit → session → lap** and the playback speed.
+* Recordings (`project/backend/data/circuit_<track>/lap*.jsonl`, about 45 MB per minute of driving) are not in the repository and are **deleted automatically** when the next session starts or the app closes. To keep them, turn on the **Keep recordings** switch on the start screen.
 
 ## ⚠️ Known limitations
 * Naming the turn that cost the time needs a corner map: reverse layouts (Silverstone / Austria / Zandvoort) and Madrid use a map learned from your own steering. A few flat-out kinks are unmapped (Jeddah T22–26, Baku T15/T20, Las Vegas T11).
@@ -126,13 +130,16 @@ The game sends UDP to one port only, so the app receives on 20777 and forwards e
 
 ![TV overlay and halo HUD](project/docs/images/05_tv_overlay_hud.webp)
 
-| Session setup & replay | Lap archive, setup & team radio |
+| Start a session | Live |
 | :---: | :---: |
-| ![Session Configuration](project/docs/images/01_session_configuration.png) | ![Lap Archive, Setup and Team Radio](project/docs/images/06_team_radio_setup_board.png) |
-| Live game or a recorded replay; Korean / English, km/h or mph, engineer voice and TV overlay. | Lap times, the chosen lap's corner cards, car setup and tyre wear. The radio panel shows the last call and the buttons to ask the engineer. |
-| **Turn-by-turn matrix** | **Circuit map & sectors** |
-| ![Turn-by-Turn Matrix](project/docs/images/07_corner_analysis_silverstone.png) | ![Circuit Map and Sectors](project/docs/images/08_circuit_map_sectors.png) |
-| Every corner by name: entry / apex / exit speed, gear, pedals, braking point, peak lateral G and time against the car ahead, lap by lap. | Turn numbers on the racing line; click a turn for its record. Official sector times for every lap and the sector gaps to a rival. |
+| ![Session start screen](project/docs/images/ui_setup_en.png) | ![Live tab](project/docs/images/ui_live_en.png) |
+| Pick LIVE (the game) or a replay, and switch the engineer radio, TV overlay and recordings on or off. | Delta to your best lap and the predicted lap time, speed and pedal traces, standings, team radio. |
+| **Lap analysis** | **Lap comparison** |
+| ![Lap summary and pace by lap](project/docs/images/ui_laps_en.png) | ![Lap comparison](project/docs/images/ui_compare_en.png) |
+| Best, average, theoretical best and consistency, pace by lap, and the lap list. | Two laps overlaid: speed, time gained and lost, pedals, and the corners that cost the most time. |
+| **Corners** | **Circuit map** |
+| ![Corner table](project/docs/images/ui_corners_en.png) | ![Circuit map](project/docs/images/ui_track_en.png) |
+| Entry / apex / exit speed, gear, pedals, braking point, peak G and time against a rival, corner by corner. | Turn numbers and the cars on the racing line; click a turn for its record. |
 
 **Practice setup analysis**: your best lap against the fastest other car, with a keep / change verdict and the value to try.
 
