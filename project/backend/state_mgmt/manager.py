@@ -154,6 +154,7 @@ def speed_and_gear_to_rpm(spd_kph, gear):
 
 class StateManager:
     SAMPLES_PER_LAP = 300
+    _manifest_cache = None   # voice manifest: {"checked", "mtime", "clips"}, shared by every manager
 
     def __init__(self, auto_preload=True):
         self.session = None
@@ -610,6 +611,9 @@ class StateManager:
                 "z": z,
                 "g_lat": g_lat,
             }
+            lap_clock = safe_int(item.get("lap_time_ms"), 0)      # the lap clock at this point: exact lap deltas
+            if lap_clock > 0:
+                pt["t"] = lap_clock
             if brk_est and brk > 0:
                 pt["brk_est"] = True
             points.append(pt)
@@ -1413,6 +1417,7 @@ class StateManager:
 
                 point = {
                     "distance_m": round(curr_dist, 1),
+                    "t": safe_int(lap.m_currentLapTimeInMS, 0),   # lap time at this point: live delta, lap overlays
                     "sector": self._get_sector_name(curr_dist, track_len),
                     "speed": speed,
                     "throttle": throttle_pct,
@@ -1523,30 +1528,30 @@ class StateManager:
             return f"Box Window Open: {tyre_name} compound at {avg_w}% avg wear (peak {max_w}%). Recommend pit stop within 2 laps.{corner_tip}"
         return f"Stint Optimal on {tyre_name} ({avg_w}% avg wear, {rem_laps} laps remaining). Tyre temps & degradation stable.{corner_tip}"
 
-    def get_frontend_payload(self, units="metric", radio=True):
-        """radio: work out the engineer's next call (False: no game data is arriving; the payload carries no
-        voice event, and the radio's state is not advanced)."""
-        if not all([self.session, self.lap_data, self.car_telemetry]):
-            return {"status": "waiting_for_data"}
+    # ------------------------------------------------------------------ dashboard payload
+    # A car has two kinds of data. Its ROW (position, gap, tyre, speed, gear, pedals, wear, map position) changes
+    # every tick and is small. Its DETAIL (setup, lap history with the trace and corner analysis of every lap, the
+    # lap in progress, sector history) is large and changes a few times a lap. get_frontend_payload() returns
+    # everything for every car; the dashboard is fed by state_mgmt/stream.py, which sends the rows every tick
+    # and a car's detail only for the cars on screen, and only the parts that changed.
 
-        weather_str = WEATHER_MAP.get(self.session.m_weather, "Unknown")
+    def has_live_data(self):
+        return all([self.session, self.lap_data, self.car_telemetry])
+
+    def _circuit_env(self, units="metric"):
         track_temp = self.session.m_trackTemperature
         air_temp = self.session.m_airTemperature
-
         if units == "imperial":
             track_temp = safe_int(track_temp * 9 / 5 + 32)
             air_temp = safe_int(air_temp * 9 / 5 + 32)
         else:
             track_temp = safe_int(track_temp)
             air_temp = safe_int(air_temp)
-
         track_id = self.session.m_trackId
-        track_name = TRACK_MAP.get(track_id, f"Track ID {track_id}")
-
-        circuit_env = {
-            "track_name": track_name,
+        return {
+            "track_name": TRACK_MAP.get(track_id, f"Track ID {track_id}"),
             "session": self.get_session_info(),
-            "weather": weather_str,
+            "weather": WEATHER_MAP.get(self.session.m_weather, "Unknown"),
             "track_temp": track_temp,
             "air_temp": air_temp,
             "track_length": self.session.m_trackLength,
@@ -1555,185 +1560,226 @@ class StateManager:
             "sector3_start": round(safe_float(self.session.m_sector3LapDistanceStart), 1),
         }
 
+    def _active_car_count(self):
+        return getattr(self.participants, 'm_numActiveCars', 24) if self.participants else 24
+
+    def _car_wear(self, i):
+        damage = self.car_damage.m_carDamageData[i] if self.car_damage else None
+        return [round(safe_float(damage.m_tyresWear[j]), 1) for j in range(4)] if damage else [0.0, 0.0, 0.0, 0.0]
+
+    def _car_tyre_name(self, i):
+        status = self.car_status.m_carStatusData[i] if self.car_status else None
+        return TYRE_VISUAL_MAP.get(status.m_visualTyreCompound if status else 16, "Soft")
+
+    def car_row(self, i, units="metric"):
+        """What changes every tick for one car; None for a car that is not in the session."""
+        lap = self.lap_data.m_lapData[i]
+        if lap.m_resultStatus < 2:
+            return None
+        part = self.participants.m_participants[i] if self.participants else None
+        tele = self.car_telemetry.m_carTelemetryData[i]
+
+        raw_name = part.m_name if part else f"Driver {i}"
+        name = raw_name.decode('utf-8', errors='ignore').rstrip('\x00') if isinstance(raw_name, bytes) else str(raw_name)
+        if i == self.player_car_index and "(You)" not in name:
+            name += " (You)"
+
+        kin = self._car_kinematics.get(i)
+        raw_spd = kin["speed"] if kin else safe_int(tele.m_speed)
+        row = {
+            "id": f"p_{i}",
+            "name": name,
+            "position": lap.m_carPosition,
+            "gap": "Leader" if lap.m_carPosition == 1 else f"+{lap.m_deltaToRaceLeaderMSPart / 1000.0:.3f}s",
+            "current_lap": lap.m_currentLapNum,
+            "tyre_compound": self._car_tyre_name(i),
+            "live_telemetry": {
+                "speed": safe_int(raw_spd * 0.621371) if units == "imperial" else safe_int(raw_spd),
+                "gear": kin["gear"] if kin else safe_int(tele.m_gear),
+                "rpm": kin["rpm"] if kin else safe_int(tele.m_engineRPM),
+                "throttle": kin["throttle"] if kin else clamp_percent(tele.m_throttle),
+                "brake": kin["brake"] if kin else clamp_percent(tele.m_brake),
+                "tyre_wear": self._car_wear(i),
+            },
+        }
+        if kin:
+            row["pos"] = {"x": kin["x"], "z": kin["z"]}   # the dot on the circuit map
+        return row
+
+    def car_rows(self, units="metric"):
+        rows = [r for r in (self.car_row(i, units) for i in range(self._active_car_count())) if r]
+        rows.sort(key=lambda x: x["position"])
+        return rows
+
+    def _car_setup_dict(self, i):
+        setup = self.car_setups.m_carSetups[i] if self.car_setups else None
+        if not setup:
+            return {}
+        return {
+            "front_wing": setup.m_frontWing,
+            "rear_wing": setup.m_rearWing,
+            "on_throttle_diff": f"{setup.m_onThrottle}%",
+            "off_throttle_diff": f"{setup.m_offThrottle}%",
+            "front_camber": f"{setup.m_frontCamber:.2f}°",
+            "rear_camber": f"{setup.m_rearCamber:.2f}°",
+            "front_toe": f"{setup.m_frontToe:.2f}°",
+            "rear_toe": f"{setup.m_rearToe:.2f}°",
+            "front_suspension": setup.m_frontSuspension,
+            "rear_suspension": setup.m_rearSuspension,
+            "front_anti_roll_bar": setup.m_frontAntiRollBar,
+            "rear_anti_roll_bar": setup.m_rearAntiRollBar,
+            "front_suspension_height": setup.m_frontSuspensionHeight,
+            "rear_suspension_height": setup.m_rearSuspensionHeight,
+            "brake_pressure": f"{setup.m_brakePressure}%",
+            "brake_bias": f"{setup.m_brakeBias}%",
+            "engine_braking": f"{setup.m_engineBraking}%",
+            "tyre_pressures": [
+                round(setup.m_rearLeftTyrePressure, 1),
+                round(setup.m_rearRightTyrePressure, 1),
+                round(setup.m_frontLeftTyrePressure, 1),
+                round(setup.m_frontRightTyrePressure, 1),
+            ],
+            "ballast": setup.m_ballast,
+            "fuel_load": round(setup.m_fuelLoad, 1),
+        }
+
+    def car_lap_history(self, i):
+        hist = self.lap_history.get(i, [])
+        if not hist and i != self.player_car_index:
+            # Provide player's preloaded lap structure if viewer clicks an AI driver without separate history
+            hist = self.lap_history.get(self.player_car_index, [])
+        return hist
+
+    def car_sector_history(self, i):
+        """(sector_history, best_info) from the game's own session history packet of this car."""
+        sector_history, best_info = [], {}
+        hist = self.session_history.get(i)
+        if hist:
+            best_info = {
+                "best_lap_num": getattr(hist, "m_bestLapTimeLapNum", 0),
+                "best_sector1_lap": getattr(hist, "m_bestSector1LapNum", 0),
+                "best_sector2_lap": getattr(hist, "m_bestSector2LapNum", 0),
+                "best_sector3_lap": getattr(hist, "m_bestSector3LapNum", 0),
+            }
+            num_l = safe_int(getattr(hist, "m_numLaps", 0))
+            for lap_idx in range(num_l):
+                if lap_idx >= len(hist.m_lapHistoryData):
+                    break
+                h = hist.m_lapHistoryData[lap_idx]
+                l_ms = safe_int(getattr(h, "m_lapTimeInMS", 0))
+                if l_ms == 0:
+                    continue
+                s1 = self._get_sector_time_ms(getattr(h, "m_sector1TimeMSPart", 0), getattr(h, "m_sector1TimeMinutes", 0))
+                s2 = self._get_sector_time_ms(getattr(h, "m_sector2TimeMSPart", 0), getattr(h, "m_sector2TimeMinutes", 0))
+                s3 = self._get_sector_time_ms(getattr(h, "m_sector3TimeMSPart", 0), getattr(h, "m_sector3TimeMinutes", 0))
+                sector_history.append({
+                    "lap": lap_idx + 1,
+                    "lap_time": self._format_ms(l_ms),
+                    "lap_time_ms": l_ms,
+                    "sector1": self._format_ms(s1),
+                    "sector1_ms": s1,
+                    "sector2": self._format_ms(s2),
+                    "sector2_ms": s2,
+                    "sector3": self._format_ms(s3),
+                    "sector3_ms": s3,
+                    "valid": bool(safe_int(getattr(h, "m_lapValidBitFlags", 1)) & 0x01),
+                })
+        return sector_history, best_info
+
+    def car_live_corners(self, i):
+        """Corner analysis of the lap in progress (falls back to the last completed lap's corners)."""
+        hist = self.car_lap_history(i)
+        return self._analyze_corners(
+            self.telemetry_buffer.get(i, []),
+            is_player=(i == self.player_car_index),
+            fallback_corners=hist[-1].get("corners", []) if hist else None,
+        )
+
+    def car_stint(self, i):
+        """Fuel and tyre age of one car, for the stint forecast: laps of fuel in hand at the flag (the game's own
+        figure), fuel in the tank, laps on this set of tyres."""
+        status = self.car_status.m_carStatusData[i] if self.car_status else None
+        if not status:
+            return {}
+        return {
+            "fuel_laps": round(safe_float(getattr(status, "m_fuelRemainingLaps", 0.0)), 2),
+            "fuel_kg": round(safe_float(getattr(status, "m_fuelInTank", 0.0)), 1),
+            "tyre_age": safe_int(getattr(status, "m_tyresAgeLaps", 0)),
+            "compound": self._car_tyre_name(i),
+        }
+
+    def car_strategy(self, i):
+        lap = self.lap_data.m_lapData[i]
+        return self._generate_strategy_insight(i, self._car_wear(i), self._car_tyre_name(i), lap.m_currentLapNum,
+                                               self.session.m_totalLaps)
+
+    def sector_comparisons(self):
+        out = {}
+        if not self.lap_data:
+            return out
+        num_active_cars = self._active_car_count()
+        player_pos = self.lap_data.m_lapData[self.player_car_index].m_carPosition
+        target_pos = 2 if player_pos == 1 else player_pos - 1
+        rival_ahead_idx = leader_idx = None
+        for j in range(num_active_cars):
+            pos = self.lap_data.m_lapData[j].m_carPosition
+            if pos == target_pos and rival_ahead_idx is None:
+                rival_ahead_idx = j
+            if pos == 1 and leader_idx is None:
+                leader_idx = j
+        if rival_ahead_idx is not None:
+            comp = self.get_sector_comparison(self.player_car_index, rival_ahead_idx)
+            if comp:
+                out["vs_ahead"] = comp
+        if leader_idx == self.player_car_index:
+            leader_idx = rival_ahead_idx
+        if leader_idx is not None:
+            comp = self.get_sector_comparison(self.player_car_index, leader_idx)
+            if comp:
+                out["vs_leader"] = comp
+        return out
+
+    def radio_tick(self, radio=True, is_replay=False):
+        """The engineer's call for this tick, if any. Live: not while the game is paused."""
+        if not radio:
+            return None
+        paused = safe_int(getattr(self.session, "m_gamePaused", 0)) == 1 if self.session else False
+        if paused and not is_replay:
+            return None
+        return self.evaluate_voice_triggers(is_replay=is_replay)
+
+    def get_frontend_payload(self, units="metric", radio=True):
+        """Everything for every car in one dict (tests, tools). The dashboard gets the same data in small parts
+        from state_mgmt/stream.py.
+        radio: work out the engineer's next call (False: no game data is arriving; the payload carries no
+        voice event, and the radio's state is not advanced)."""
+        if not self.has_live_data():
+            return {"status": "waiting_for_data"}
+
         players = []
-        num_active_cars = getattr(self.participants, 'm_numActiveCars', 24) if self.participants else 24
-
-        for i in range(num_active_cars):
-            part = self.participants.m_participants[i] if self.participants else None
-            lap = self.lap_data.m_lapData[i]
-            tele = self.car_telemetry.m_carTelemetryData[i]
-            setup = self.car_setups.m_carSetups[i] if self.car_setups else None
-            status = self.car_status.m_carStatusData[i] if self.car_status else None
-            damage = self.car_damage.m_carDamageData[i] if self.car_damage else None
-
-            if lap.m_resultStatus < 2:
-                continue
-
-            raw_name = part.m_name if part else f"Driver {i}"
-            name = raw_name.decode('utf-8', errors='ignore').rstrip('\x00') if isinstance(raw_name, bytes) else str(raw_name)
-            if i == self.player_car_index and "(You)" not in name:
-                name += " (You)"
-
-            gap = "Leader" if lap.m_carPosition == 1 else f"+{lap.m_deltaToRaceLeaderMSPart / 1000.0:.3f}s"
-
-            visual_tyre = status.m_visualTyreCompound if status else 16
-            tyre_name = TYRE_VISUAL_MAP.get(visual_tyre, "Soft")
-
-            wear = [round(safe_float(damage.m_tyresWear[j]), 1) for j in range(4)] if damage else [0.0, 0.0, 0.0, 0.0]
-
-            car_setup_dict = {}
-            if setup:
-                car_setup_dict = {
-                    "front_wing": setup.m_frontWing,
-                    "rear_wing": setup.m_rearWing,
-                    "on_throttle_diff": f"{setup.m_onThrottle}%",
-                    "off_throttle_diff": f"{setup.m_offThrottle}%",
-                    "front_camber": f"{setup.m_frontCamber:.2f}°",
-                    "rear_camber": f"{setup.m_rearCamber:.2f}°",
-                    "front_toe": f"{setup.m_frontToe:.2f}°",
-                    "rear_toe": f"{setup.m_rearToe:.2f}°",
-                    "front_suspension": setup.m_frontSuspension,
-                    "rear_suspension": setup.m_rearSuspension,
-                    "front_anti_roll_bar": setup.m_frontAntiRollBar,
-                    "rear_anti_roll_bar": setup.m_rearAntiRollBar,
-                    "front_suspension_height": setup.m_frontSuspensionHeight,
-                    "rear_suspension_height": setup.m_rearSuspensionHeight,
-                    "brake_pressure": f"{setup.m_brakePressure}%",
-                    "brake_bias": f"{setup.m_brakeBias}%",
-                    "engine_braking": f"{setup.m_engineBraking}%",
-                    "tyre_pressures": [
-                        round(setup.m_rearLeftTyrePressure, 1),
-                        round(setup.m_rearRightTyrePressure, 1),
-                        round(setup.m_frontLeftTyrePressure, 1),
-                        round(setup.m_frontRightTyrePressure, 1),
-                    ],
-                    "ballast": setup.m_ballast,
-                    "fuel_load": round(setup.m_fuelLoad, 1),
-                }
-
-            kin = self._car_kinematics.get(i)
-            raw_spd = kin["speed"] if kin else safe_int(tele.m_speed)
-            gear = kin["gear"] if kin else safe_int(tele.m_gear)
-            rpm = kin["rpm"] if kin else safe_int(tele.m_engineRPM)
-            thr = kin["throttle"] if kin else clamp_percent(tele.m_throttle)
-            brk = kin["brake"] if kin else clamp_percent(tele.m_brake)
-
-            speed = safe_int(raw_spd * 0.621371) if units == "imperial" else safe_int(raw_spd)
-
-            car_lap_hist = self.lap_history.get(i, [])
-            if not car_lap_hist and i != self.player_car_index:
-                # Provide player's preloaded lap structure if viewer clicks an AI driver without separate history
-                car_lap_hist = self.lap_history.get(self.player_car_index, [])
-
-            sector_history = []
-            hist = self.session_history.get(i)
-            best_info = {}
-            if hist:
-                best_info = {
-                    "best_lap_num": getattr(hist, "m_bestLapTimeLapNum", 0),
-                    "best_sector1_lap": getattr(hist, "m_bestSector1LapNum", 0),
-                    "best_sector2_lap": getattr(hist, "m_bestSector2LapNum", 0),
-                    "best_sector3_lap": getattr(hist, "m_bestSector3LapNum", 0),
-                }
-                num_l = safe_int(getattr(hist, "m_numLaps", 0))
-                for lap_idx in range(num_l):
-                    if lap_idx >= len(hist.m_lapHistoryData):
-                        break
-                    h = hist.m_lapHistoryData[lap_idx]
-                    l_ms = safe_int(getattr(h, "m_lapTimeInMS", 0))
-                    if l_ms == 0:
-                        continue
-                    s1 = self._get_sector_time_ms(getattr(h, "m_sector1TimeMSPart", 0), getattr(h, "m_sector1TimeMinutes", 0))
-                    s2 = self._get_sector_time_ms(getattr(h, "m_sector2TimeMSPart", 0), getattr(h, "m_sector2TimeMinutes", 0))
-                    s3 = self._get_sector_time_ms(getattr(h, "m_sector3TimeMSPart", 0), getattr(h, "m_sector3TimeMinutes", 0))
-                    sector_history.append({
-                        "lap": lap_idx + 1,
-                        "lap_time": self._format_ms(l_ms),
-                        "lap_time_ms": l_ms,
-                        "sector1": self._format_ms(s1),
-                        "sector1_ms": s1,
-                        "sector2": self._format_ms(s2),
-                        "sector2_ms": s2,
-                        "sector3": self._format_ms(s3),
-                        "sector3_ms": s3,
-                        "valid": bool(safe_int(getattr(h, "m_lapValidBitFlags", 1)) & 0x01),
-                    })
-
-            fallback_c = car_lap_hist[-1].get("corners", []) if car_lap_hist else None
-            live_corners = self._analyze_corners(
-                self.telemetry_buffer.get(i, []),
-                is_player=(i == self.player_car_index),
-                fallback_corners=fallback_c,
-            )
-
-            players.append({
-                "id": f"p_{i}",
-                "name": name,
-                "position": lap.m_carPosition,
-                "gap": gap,
-                "current_lap": lap.m_currentLapNum,
-                "tyre_compound": tyre_name,
-                "strategy": self._generate_strategy_insight(i, wear, tyre_name, lap.m_currentLapNum, self.session.m_totalLaps),
-                "car_setup": car_setup_dict,
-                "live_telemetry": {
-                    "speed": speed,
-                    "gear": gear,
-                    "rpm": rpm,
-                    "throttle": thr,
-                    "brake": brk,
-                    "tyre_wear": wear,
-                },
-                "lap_history": car_lap_hist,
+        for row in self.car_rows(units):
+            i = int(row["id"][2:])
+            sector_history, best_info = self.car_sector_history(i)
+            row.update({
+                "strategy": self.car_strategy(i),
+                "stint": self.car_stint(i),
+                "car_setup": self._car_setup_dict(i),
+                "lap_history": self.car_lap_history(i),
                 "current_telemetry": self.telemetry_buffer.get(i, []),
-                "live_corners": live_corners,
+                "live_corners": self.car_live_corners(i),
                 "sector_history": sector_history,
                 "best_info": best_info,
             })
-
-        players.sort(key=lambda x: x["position"])
-
-        sector_comparisons = {}
-        if self.lap_data:
-            player_lap = self.lap_data.m_lapData[self.player_car_index]
-            player_pos = player_lap.m_carPosition
-
-            target_pos = 2 if player_pos == 1 else player_pos - 1
-            rival_ahead_idx = None
-            for j in range(num_active_cars):
-                if self.lap_data.m_lapData[j].m_carPosition == target_pos:
-                    rival_ahead_idx = j
-                    break
-
-            if rival_ahead_idx is not None:
-                comp = self.get_sector_comparison(self.player_car_index, rival_ahead_idx)
-                if comp:
-                    sector_comparisons["vs_ahead"] = comp
-
-            leader_idx = None
-            for j in range(num_active_cars):
-                if self.lap_data.m_lapData[j].m_carPosition == 1:
-                    leader_idx = j
-                    break
-
-            if leader_idx == self.player_car_index:
-                leader_idx = rival_ahead_idx
-
-            if leader_idx is not None:
-                comp = self.get_sector_comparison(self.player_car_index, leader_idx)
-                if comp:
-                    sector_comparisons["vs_leader"] = comp
-
-        paused = safe_int(getattr(self.session, "m_gamePaused", 0)) == 1 if self.session else False
-        voice_event = self.evaluate_voice_triggers(is_replay=False) if radio and not paused else None
+            players.append(row)
 
         return {
             "status": "live",
-            "circuit_environment": circuit_env,
+            "circuit_environment": self._circuit_env(units),
             "players": players,
-            "sector_comparisons": sector_comparisons,
+            "sector_comparisons": self.sector_comparisons(),
             "reference_track": getattr(self, "reference_track", []),
             "circuit_corners": getattr(self, "circuit_corners", []),
-            "voice_event": voice_event,
+            "voice_event": self.radio_tick(radio),
             "voice_clips": ENGINEER_VOICE_CLIPS,
             "setup_analysis": self.practice_setup_analysis(),
         }
@@ -1841,18 +1887,30 @@ class StateManager:
     def load_voice_manifest(self):
         """
         Dynamically loads the voice manifest from backend/data/voice/manifest.json.
-        Allows adding/updating clips without rebuilding or modifying code.
+        Allows adding/updating clips without rebuilding or modifying code. The radio asks for it every tick, so
+        the file is looked at once a second at most and parsed again only when it changed.
         """
-        base_dir = app_paths.BACKEND_DIR
-        manifest_path = os.path.join(base_dir, "data", "voice", "manifest.json")
-        if os.path.exists(manifest_path):
+        cache = StateManager._manifest_cache
+        now = time.monotonic()
+        if cache and now - cache["checked"] < 1.0:
+            return cache["clips"]
+        manifest_path = os.path.join(app_paths.BACKEND_DIR, "data", "voice", "manifest.json")
+        try:
+            mtime = os.path.getmtime(manifest_path)
+        except OSError:
+            mtime = None
+        if cache and cache["mtime"] == mtime:
+            cache["checked"] = now
+            return cache["clips"]
+        clips = ENGINEER_VOICE_CLIPS
+        if mtime is not None:
             try:
                 with open(manifest_path, "r", encoding="utf-8") as f:
-                    manifest_data = json.load(f)
-                    return manifest_data.get("clips", ENGINEER_VOICE_CLIPS)
+                    clips = json.load(f).get("clips", ENGINEER_VOICE_CLIPS)
             except Exception as e:
                 logger.warning(f"Failed to read manifest.json: {e}")
-        return ENGINEER_VOICE_CLIPS
+        StateManager._manifest_cache = {"checked": now, "mtime": mtime, "clips": clips}
+        return clips
 
     def get_voice_clips(self):
         return self.load_voice_manifest()

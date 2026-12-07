@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import ctypes
 import time
 import json
 import re
@@ -15,6 +14,8 @@ from state_mgmt.sessions import (list_sessions, session_frame_refs, frame_sessio
                                  recorded_circuits, latest_recorded_circuit)
 from state_mgmt import engineer_brain
 from state_mgmt.recordings import Recordings
+from state_mgmt.recorder import Recorder
+from state_mgmt.stream import DashboardStream
 from pydantic import BaseModel
 from overlay_manager import OverlayManager
 from telemetry.encoder import encode_packet
@@ -88,6 +89,8 @@ _live_clients = 0   # open live dashboards; raw packets are recorded to lapN.jso
 # Recording retention: a session's recording is kept only while it is the one being recorded (unless the
 # "keep recordings" setting is on); see state_mgmt/recordings.py
 recordings = Recordings(os.path.join(BASE_DIR, "backend", "data"))
+# The snapshots are converted to JSON and written on the recorder's own thread, never on the event loop
+recorder = Recorder(recordings, os.path.join(BASE_DIR, "backend", "data"), DEBUG_FILE_PATH, TRACK_MAP)
 
 
 def ensure_udp_listener(port=20777, update_rate=60):
@@ -108,21 +111,6 @@ def ensure_udp_listener(port=20777, update_rate=60):
         return None
     asyncio.create_task(udp_listener.listen(on_udp_packet_received))
     return udp_listener
-
-
-def ctypes_to_dict(obj):
-    if isinstance(obj, ctypes.Array):
-        return [ctypes_to_dict(item) for item in obj]
-    elif hasattr(obj, '_fields_'):
-        result = {}
-        for field, _ in obj._fields_:
-            val = getattr(obj, field)
-            result[field] = ctypes_to_dict(val)
-        return result
-    elif isinstance(obj, bytes):
-        return obj.decode('utf-8', errors='ignore').rstrip('\x00')
-    else:
-        return obj
 
 
 _no_dashboard_since = None   # game data has been flowing since then with no LIVE dashboard connected
@@ -176,43 +164,16 @@ def on_udp_packet_received(data: bytes):
         current_time = time.time()
         if _live_clients > 0 and current_time - _last_raw_dump_time > 0.2:  # record at 5Hz max, dashboard open
             _last_raw_dump_time = current_time
+            current_lap = 1
             try:
-                os.makedirs(os.path.dirname(DEBUG_FILE_PATH), exist_ok=True)
-                snapshot_dict = {k: ctypes_to_dict(v) for k, v in latest_raw_packet_objs.items()}
-
-                with open(DEBUG_FILE_PATH, "w", encoding="utf-8") as f:
-                    json.dump(snapshot_dict, f, ensure_ascii=False, indent=2)
-
-                track_id = getattr(state_manager, 'current_track_id', -1)
-                track_name_safe = "unknown"
-                if track_id != -1:
-                    try:
-                        raw_name = TRACK_MAP.get(track_id, str(track_id))
-                        track_name_safe = re.sub(r'[^a-zA-Z0-9_\-]', '_', raw_name)
-                    except Exception:
-                        track_name_safe = str(track_id)
-
-                circuit_folder = f"circuit_{track_name_safe}"
-                current_lap = 1
-                try:
-                    if getattr(state_manager, 'lap_data', None):
-                        player_idx = parsed_packet.m_header.m_playerCarIndex
-                        current_lap = state_manager.lap_data.m_lapData[player_idx].m_currentLapNum
-                except Exception:
-                    pass
-
-                log_dir = os.path.join(BASE_DIR, "backend", "data", circuit_folder)
-                os.makedirs(log_dir, exist_ok=True)
-
-                log_path = os.path.join(log_dir, f"lap{current_lap}.jsonl")
-                log_entry = {
-                    "timestamp": current_time,
-                    "data": snapshot_dict,
-                }
-                recordings.note_frame(circuit_folder, snapshot_dict)   # a new session clears the earlier ones
-                recordings.append(log_path, json.dumps(log_entry, ensure_ascii=False) + "\n")
-            except Exception as e:
-                logger.error(f"Failed to dump raw payload: {e}")
+                if getattr(state_manager, 'lap_data', None):
+                    player_idx = parsed_packet.m_header.m_playerCarIndex
+                    current_lap = state_manager.lap_data.m_lapData[player_idx].m_currentLapNum
+            except Exception:
+                pass
+            # only hand the packets over: the recorder thread turns them into JSON and writes them
+            recorder.submit(current_time, dict(latest_raw_packet_objs),
+                            getattr(state_manager, 'current_track_id', -1), current_lap)
 
 
 def get_available_replays():
@@ -361,7 +322,7 @@ class QaDemoBody(BaseModel):
 
 class QaUiBody(BaseModel):
     source: str = "demo"     # demo / live
-    key: str = ""            # all, tower, lap, onboard, halo, cards, flags, fastest, radio, boxHide, gapCycle
+    key: str = ""            # all, tower, lap, onboard, halo, cards, flags, fastest, radio, boxHide, gapCycle, car, compact, pauseHide
     value: bool = True
     mode: str = ""           # auto / quali / race
     toast: str = ""
@@ -383,7 +344,8 @@ def qa_overlay_demo_endpoint(body: QaDemoBody):
 def qa_overlay_ui_endpoint(body: QaUiBody):
     """QA tab: switch one HUD on/off, the layout mode, or show a test toast on the chosen overlay."""
     source = "demo" if body.source == "demo" else "live"
-    if body.key in ("all", "tower", "lap", "onboard", "halo", "cards", "flags", "fastest", "radio", "boxHide", "gapCycle"):
+    if body.key in ("all", "tower", "lap", "onboard", "halo", "cards", "flags", "fastest", "radio", "boxHide", "gapCycle",
+                    "car", "compact", "pauseHide"):
         action = {"set": body.key, "value": body.value}
     elif body.mode in ("auto", "quali", "race"):
         action = {"mode": body.mode}
@@ -484,6 +446,7 @@ async def _listen_for_game_on_launch():
 def _stop_overlay_on_shutdown():
     overlay_manager.stop()
     overlay_manager.stop_demo()
+    recorder.close()                   # write what is still queued before the recordings are cleaned up
     try:
         recordings.purge()             # the session just played is not needed once the app closes
     except Exception as e:
@@ -534,7 +497,61 @@ def _overlay_car_telemetry(template, car_idx, kin, frame_id):
         return None
 
 
-async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: str, circuit: str = None, lap: str = "all", speed: float = 1.0, loop: bool = True, session: str = None):
+READ_BLOCK = 8 << 20
+
+
+def _count_lines(path):
+    """Number of lines of a recording, without loading it (a lap file can be 150 MB and more)."""
+    n, last = 0, b"\n"
+    with open(path, "rb") as f:
+        while True:
+            block = f.read(READ_BLOCK)
+            if not block:
+                break
+            n += block.count(b"\n")
+            last = block[-1:]
+    return n + (0 if last == b"\n" else 1)
+
+
+def _iter_lines(path):
+    """The lines of a recording, 8 MB of the file at a time. The file is open only while a block is read, so
+    a long replay neither holds the whole file in memory nor keeps it locked against the recordings clean-up."""
+    pos, rest = 0, b""
+    while True:
+        with open(path, "rb") as f:
+            f.seek(pos)
+            block = f.read(READ_BLOCK)
+        if not block:
+            break
+        pos += len(block)
+        parts = (rest + block).split(b"\n")
+        rest = parts.pop()
+        for part in parts:
+            yield part.decode("utf-8").rstrip(chr(13))      # recorded on Windows: lines end in CR LF
+    if rest:
+        yield rest.decode("utf-8").rstrip(chr(13))
+
+
+async def _read_dashboard(websocket: WebSocket, stream: DashboardStream):
+    """What a dashboard tells us. {"focus": "p_7"}: the car whose laps, corners and setup it is showing, so the
+    stream sends that car's detail (see state_mgmt/stream.py). {"hidden": true}: its window is not visible (the
+    driver is in the game), so 10 messages a second are enough - the radio still gets every call.
+    Ends when the socket closes."""
+    while True:
+        try:
+            msg = await websocket.receive_json()
+        except ValueError:
+            continue                       # not JSON: ignore
+        except Exception:
+            return                         # closed
+        if isinstance(msg, dict) and "focus" in msg:
+            stream.set_focus(msg["focus"])
+        if isinstance(msg, dict) and "hidden" in msg:
+            stream.background = bool(msg["hidden"])
+
+
+async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: str, circuit: str = None, lap: str = "all", speed: float = 1.0, loop: bool = True, session: str = None, stream: DashboardStream = None):
+    stream = stream or DashboardStream(units)
     data_dir = os.path.join(BASE_DIR, "backend", "data")
     avail = recorded_circuits(data_dir)
     if not circuit or circuit not in avail:
@@ -604,14 +621,13 @@ async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: s
         for fpath in files_to_play:
             logger.info(f"Streaming {os.path.basename(fpath)}...")
             try:
-                with open(fpath, 'r', encoding='utf-8') as f:
-                    all_lines = f.readlines()
-                    total_lines = len(all_lines)
+                if True:
+                    total_lines = await asyncio.get_running_loop().run_in_executor(None, _count_lines, fpath)
                     last_frames = {}
                     last_p_dist = -9999.0
 
                     keep_lines = session_lines.get(fpath) if session_lines is not None else None
-                    for line_idx, line in enumerate(all_lines):
+                    for line_idx, line in enumerate(_iter_lines(fpath)):
                         if line_idx % 500 == 0:
                             await asyncio.sleep(0)  # filtered-out stretches must not starve the event loop
                         if keep_lines is not None and line_idx not in keep_lines:
@@ -677,13 +693,10 @@ async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: s
                             if synth:
                                 overlay_manager.forward(encode_packet(6, synth))
                         overlay_manager.on_game_packet()   # a replay counts as game data for the TV overlay
-                        payload = replay_manager.get_frontend_payload(units=units)
+                        # rows every frame, a car's detail only when it changed (state_mgmt/stream.py);
+                        # the engineer's call for this frame is worked out in there too
+                        payload = stream.message(replay_manager, radio=True, is_replay=True)
                         if payload.get("status") == "live":
-                            # Contextual voice evaluation during recorded replay
-                            voice_ev = replay_manager.evaluate_voice_triggers(is_replay=True)
-                            if voice_ev:
-                                payload["voice_event"] = voice_ev
-                            payload["voice_clips"] = replay_manager.load_voice_manifest()
                             payload["replay_info"] = {
                                 "is_replay": True,
                                 "circuit": circuit,
@@ -739,31 +752,43 @@ async def websocket_endpoint(websocket: WebSocket):
 
     logger.info(f"Client connected. Settings - Port: {port}, Rate: {update_rate}Hz, Units: {units}, Replay: {replay}")
 
+    stream = DashboardStream(units)
+    reader = asyncio.create_task(_read_dashboard(websocket, stream))
+
     if replay:
         logger.info(f"Starting Replay Mode: circuit={circuit}, lap={lap}, speed={speed}x, loop={loop}")
         global _active_replay_manager
         try:
-            await replay_telemetry_loop(websocket, update_rate, units, circuit=circuit, lap=lap, speed=speed, loop=loop, session=session)
+            await replay_telemetry_loop(websocket, update_rate, units, circuit=circuit, lap=lap, speed=speed, loop=loop, session=session, stream=stream)
         finally:
             _active_replay_manager = None
+            reader.cancel()
         return
 
     global _live_clients
     ensure_udp_listener(port, update_rate)   # app-wide listener (also feeds the TV overlay); kept on close
     _live_clients += 1
+    base_period = 1.0 / max(1, min(60, update_rate))
+    next_at = time.monotonic()
     try:
-        while True:
+        while not reader.done():
             # the engineer talks only about a session the game is sending now: not about the snapshot seeded at
             # start-up (debug_payload.json), not after the game stopped sending, not while it is paused
-            payload = state_manager.get_frontend_payload(units=units, radio=game_data_live())
+            payload = stream.message(state_manager, radio=game_data_live())
             await websocket.send_json(payload)
-            await asyncio.sleep(1.0 / max(1, min(60, update_rate)))
+            period = max(base_period, 0.1) if stream.background else base_period
+            if payload.get("status") != "live":
+                next_at = time.monotonic() + 0.25          # nothing to show yet: no need to say so 60 times a second
+            else:
+                next_at = max(next_at + period, time.monotonic() - period)   # steady ticks; never try to catch up a backlog
+            await asyncio.sleep(max(0.0, next_at - time.monotonic()))
     except WebSocketDisconnect:
         logger.info("Client disconnected")
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
     finally:
         _live_clients -= 1
+        reader.cancel()
 
 
 
