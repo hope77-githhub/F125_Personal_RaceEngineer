@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
 import { API } from './api';
+import { word } from './words';
 
 const txt = {
   en: {
@@ -8,7 +9,7 @@ const txt = {
     mapped: 'Mapped corners',
     calib: 'Calibration tool',
     track: 'Track',
-    corners: 'corners',
+    corners: (n) => `${n} corners`,
     lap: 'Lap length',
     method: 'Mapping method',
     source: 'Reference',
@@ -20,7 +21,11 @@ const txt = {
     entry: 'Entry (m)',
     apex: 'Apex (m)',
     exit: 'Exit (m)',
-    radius: 'Apex R',
+    radius: 'Radius (m)',
+    right: 'Right',
+    left: 'Left',
+    loading: 'Loading…',
+    badFile: 'This file has no dist, pos_x and pos_z columns, so it cannot be read.',
     rotate: 'Rotate map',
     loadFile: 'Load raw telemetry file',
     loadServer: 'Load reference line',
@@ -30,7 +35,7 @@ const txt = {
     export: 'Export JSON',
     matches: 'Mapped as',
     noData: 'Load a racing line file (.txt / .csv) or the track reference line to start.',
-    offline: 'App server not reachable. The calibration tool still works with a local file.',
+    offline: 'The app is not running, so the circuits cannot be loaded. The calibration tool still works with a file.',
     calibHint: 'Upload telemetry, tune the parameters and export the corner config for backend/circuit_data.',
     legendEntry: 'Entry',
     legendApex: 'Apex',
@@ -42,7 +47,7 @@ const txt = {
     mapped: '매핑된 코너',
     calib: '캘리브레이션 도구',
     track: '서킷',
-    corners: '개 코너',
+    corners: (n) => `코너 ${n}개`,
     lap: '랩 길이',
     method: '매핑 방법',
     source: '기준',
@@ -54,7 +59,11 @@ const txt = {
     entry: '진입 (m)',
     apex: '에이펙스 (m)',
     exit: '탈출 (m)',
-    radius: '에이펙스 R',
+    radius: '반경 (m)',
+    right: '우',
+    left: '좌',
+    loading: '불러오는 중…',
+    badFile: '이 파일에는 dist, pos_x, pos_z 열이 없어서 읽을 수 없어요.',
     rotate: '맵 회전',
     loadFile: '원본 텔레메트리 파일 열기',
     loadServer: '기준 레이싱 라인 불러오기',
@@ -64,8 +73,8 @@ const txt = {
     export: 'JSON 내보내기',
     matches: '매핑 코너',
     noData: '레이싱 라인 파일(.txt / .csv)을 열거나 서킷 기준 라인을 불러오세요.',
-    offline: '앱 서버에 연결할 수 없습니다. 로컬 파일로는 캘리브레이션 도구를 사용할 수 있습니다.',
-    calibHint: '텔레메트리를 올리고 파라미터를 조정한 뒤 backend/circuit_data용 코너 설정을 내보냅니다.',
+    offline: '앱이 꺼져 있어서 서킷 목록을 불러오지 못했어요. 캘리브레이션 도구는 파일을 열어서 쓸 수 있어요.',
+    calibHint: '텔레메트리를 열고 값을 조정한 뒤 backend/circuit_data에 넣을 코너 설정을 내보내요.',
     legendEntry: '진입',
     legendApex: '에이펙스',
     legendExit: '탈출',
@@ -308,10 +317,10 @@ function Legend({ t }) {
   return (
     <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: 'var(--color-body)' }}>
       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ ...dot(DIR_COLOR.Right), borderRadius: 2, width: 16, height: 4 }} /> Right
+        <span style={{ ...dot(DIR_COLOR.Right), borderRadius: 2, width: 16, height: 4 }} /> {t.right}
       </span>
       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ ...dot(DIR_COLOR.Left), borderRadius: 2, width: 16, height: 4 }} /> Left
+        <span style={{ ...dot(DIR_COLOR.Left), borderRadius: 2, width: 16, height: 4 }} /> {t.left}
       </span>
       <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={dot('#3b82f6')} /> {t.legendEntry}
@@ -339,7 +348,7 @@ function Slider({ label, value, min, max, step, onChange, fmt }) {
 }
 
 // ---- tab 1: what is stored in backend/circuit_data ----
-function MappedView({ data, t, rotation }) {
+function MappedView({ data, t, rotation, language }) {
   const [hovered, setHovered] = useState(null);
   const points = useMemo(() => (data ? fromServerPoints(data.points || []) : []), [data]);
   const segments = useMemo(() => {
@@ -371,7 +380,7 @@ function MappedView({ data, t, rotation }) {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <span className="badge-pill">{meta.display_name || data.name}</span>
           <span className="badge-pill">
-            {data.corners.length} {t.corners}
+            {t.corners(data.corners.length)}
           </span>
           {lapLen && <span className="badge-pill">{t.lap} {lapLen} m</span>}
         </div>
@@ -401,15 +410,15 @@ function MappedView({ data, t, rotation }) {
                   <td className="mono-num" style={{ fontWeight: 700 }}>T{c.turn}</td>
                   <td>
                     <div style={{ fontWeight: 600 }}>{c.name}</div>
-                    {c.type && <div style={{ fontSize: 11, color: 'var(--color-muted)' }}>{c.type}</div>}
+                    {c.type && <div style={{ fontSize: 11, color: 'var(--color-muted)' }}>{word(c.type, language)}</div>}
                   </td>
-                  <td style={{ color: DIR_COLOR[c.direction], fontWeight: 700 }}>{c.direction === 'Left' ? 'L' : 'R'}</td>
+                  <td style={{ color: DIR_COLOR[c.direction], fontWeight: 700 }}>{c.direction === 'Left' ? t.left : t.right}</td>
                   <td className="mono-num" style={{ textAlign: 'right' }}>{Math.round(c.entry_dist)}</td>
                   <td className="mono-num" style={{ textAlign: 'right', fontWeight: 700 }}>{Math.round(c.apex_dist)}</td>
                   <td className="mono-num" style={{ textAlign: 'right' }}>{Math.round(c.exit_dist)}</td>
                   {data.corners.some((x) => x.apex_radius_m) && (
                     <td className="mono-num" style={{ textAlign: 'right', color: 'var(--color-muted)' }}>
-                      {c.apex_radius_m ? `${c.apex_radius_m} m` : '-'}
+                      {c.apex_radius_m || '-'}
                     </td>
                   )}
                 </tr>
@@ -445,7 +454,7 @@ function CalibrationView({ t, rotation, serverData }) {
     reader.onload = (ev) => {
       const pts = parseTelemetryText(ev.target.result);
       if (!pts || pts.length < 10) {
-        alert('Invalid file format.');
+        alert(t.badFile);
         return;
       }
       setFileName(file.name);
@@ -508,12 +517,12 @@ function CalibrationView({ t, rotation, serverData }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0 }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
         <label className="btn-secondary-light" style={{ cursor: 'pointer' }}>
-          📁 {t.loadFile}
+          {t.loadFile}
           <input type="file" accept=".txt,.csv" onChange={onFile} style={{ display: 'none' }} />
         </label>
         {serverData && (
           <button className="btn-secondary-light" onClick={loadServer}>
-            ⬇ {t.loadServer} ({serverData.name})
+            {t.loadServer} ({serverData.name})
           </button>
         )}
         {fileName && (
@@ -544,7 +553,7 @@ function CalibrationView({ t, rotation, serverData }) {
                 {t.detected} <span style={{ color: 'var(--color-primary)' }}>({corners.length})</span>
               </h3>
               <button className="btn-primary" onClick={exportJson} disabled={!corners.length}>
-                💾 {t.export}
+                {t.export}
               </button>
             </div>
             <div className="cm-table-wrap">
@@ -635,7 +644,7 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
       <div className="cm-modal" role="dialog" aria-modal="true" aria-label={t.title}>
         <div className="cm-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <h2 style={{ margin: 0, fontSize: 20, fontFamily: 'var(--font-display)' }}>🗺 {t.title}</h2>
+            <h2 style={{ margin: 0, fontSize: 20, fontFamily: 'var(--font-display)' }}>{t.title}</h2>
             <div style={{ display: 'flex', gap: 6 }}>
               <button className={`btn-secondary-light ${tab === 'mapped' ? 'active' : ''}`} onClick={() => setTab('mapped')} disabled={offline}>
                 {t.mapped}
@@ -650,7 +659,7 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
               <select className="cb-select" value={trackId} onChange={(e) => setTrackId(Number(e.target.value))} aria-label={t.track}>
                 {tracks.map((tr) => (
                   <option key={tr.track_id} value={tr.track_id}>
-                    {tr.name} · {tr.corners} {t.corners}
+                    {tr.name} · {t.corners(tr.corners)}
                   </option>
                 ))}
               </select>
@@ -661,7 +670,7 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
               <span className="mono-num" style={{ width: 34 }}>{rotation}°</span>
             </label>
             <button className="cm-close" onClick={onClose} aria-label={t.close}>
-              ✕
+              <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
             </button>
           </div>
         </div>
@@ -674,9 +683,9 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
           )}
           {tab === 'mapped' && !offline &&
             (data ? (
-              <MappedView data={data} t={t} rotation={rotation} />
+              <MappedView data={data} t={t} rotation={rotation} language={language} />
             ) : (
-              <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-muted)' }}>Loading…</div>
+              <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-muted)' }}>{t.loading}</div>
             ))}
           {tab === 'calib' && <CalibrationView t={t} rotation={rotation} serverData={offline ? null : data} />}
         </div>

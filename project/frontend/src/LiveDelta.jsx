@@ -70,7 +70,7 @@ export default function LiveDelta({ points, laps, lap, trackLength, sectorStarts
           <span className="live-delta-last-time mono-num">{msToLapTime(last.time_ms)}</span>
           {lastIsBest
             ? <span className="live-delta-last-tag">{t.newBest}</span>
-            : <span className="live-delta-last-diff mono-num">{t.vsBest} {fmtDelta(last.time_ms - best.time_ms)}</span>}
+            : <span className="live-delta-last-diff">{t.vsBest} <span className="mono-num">{fmtDelta(last.time_ms - best.time_ms)}</span></span>}
         </div>
       )}
     </div>

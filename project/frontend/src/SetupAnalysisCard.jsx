@@ -6,7 +6,6 @@ import React from 'react';
 
 const T = {
   ko: {
-    badge: 'PRACTICE SETUP ANALYSIS',
     title: '셋업 분석 (프랙티스)',
     you: '내 베스트 랩',
     ref: '기준 차 (FP 최고 기록)',
@@ -31,7 +30,6 @@ const T = {
     waiting: '분석하려면 기록된 랩이 필요해요. 몇 랩 달리면 여기에 결과가 나와요.',
   },
   en: {
-    badge: 'PRACTICE SETUP ANALYSIS',
     title: 'Setup analysis (practice)',
     you: 'Your best lap',
     ref: 'Reference (fastest in FP)',
@@ -59,7 +57,7 @@ const T = {
 
 const STATUS_COLOR = {
   change: 'var(--color-primary)',
-  ok: 'var(--color-semantic-up)',
+  ok: 'var(--color-up-text)',
   wait: 'var(--color-muted)',
   note: '#b7791f',
 };
@@ -86,10 +84,7 @@ export default function SetupAnalysisCard({ data, language = 'ko' }) {
   return (
     <div className="card">
       <div className="card-header">
-        <div>
-          <span className="badge-pill" style={{ marginBottom: '6px' }}>{t.badge}</span>
-          <div style={{ fontSize: '20px', fontWeight: 600 }}>{t.title}</div>
-        </div>
+        <h2 className="card-title">{t.title}</h2>
       </div>
 
       {!you ? (
@@ -119,7 +114,7 @@ export default function SetupAnalysisCard({ data, language = 'ko' }) {
               {top.map((r) => (
                 <div key={r.idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: r.you ? 700 : 400, color: r.you ? 'var(--color-primary)' : 'var(--color-ink)' }}>
                   <span>P{r.pos} {r.name}</span>
-                  <span className="mono-num">{r.pos === 1 ? r.best : `+${r.gap.toFixed(3)}`}</span>
+                  <span className="mono-num">{r.pos === 1 ? r.best : signed(r.gap, 3)}</span>
                 </div>
               ))}
             </div>

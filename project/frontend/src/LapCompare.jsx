@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { bestLapOf, cornerLosses, coversLap, deltaTrace, fmtDelta, lapPair, valueAt } from './lapMath';
 import { msToLapTime } from './LapSummary';
+import { useWidth } from './useWidth';
 
 // Lap comparison: one lap laid over a reference lap on a distance axis - speed, the running time difference,
 // throttle and brake - with the corners ranked by the time they cost. This is the view that answers "where
@@ -31,7 +32,7 @@ const TEXT = {
   },
 };
 
-const W = 960, L = 54, R = 64, GAP = 10, TITLE = 16;
+const L = 54, R = 64, GAP = 10, TITLE = 18;
 const PANELS = [
   { key: 'speed', h: 150 },
   { key: 'delta', h: 96 },
@@ -64,6 +65,7 @@ export default function LapCompare({ laps, selectedLap, currentLap, trackLength,
   const [lapPick, setLapPick] = useState(null);
   const [refPick, setRefPick] = useState(null);
   const [hover, setHover] = useState(null);     // distance under the pointer
+  const [plot, W] = useWidth(960);
   const [zone, setZone] = useState(null);       // corner picked from the ranking: { from, to, turn }
 
   const refLap = usable.find((l) => String(l.lap) === String(refPick)) || best;
@@ -79,7 +81,9 @@ export default function LapCompare({ laps, selectedLap, currentLap, trackLength,
   const trace = useMemo(() => deltaTrace(a, b), [a, b]);
   const losses = useMemo(() => cornerLosses(a, b, lap ? lap.corners : []), [a, b, lap]);
 
-  if (usable.length < 2 || !lap || !refLap) return <div className="lap-summary-empty">{t.need}</div>;
+  if (usable.length < 2 || !lap || !refLap) {
+    return <><h2 className="card-title lapcmp-title">{t.title}</h2><div className="lap-summary-empty">{t.need}</div></>;
+  }
 
   const picker = (value, onChange, label) => (
     <label className="lapcmp-pick">
@@ -95,9 +99,7 @@ export default function LapCompare({ laps, selectedLap, currentLap, trackLength,
   );
   const head = (
     <div className="lapcmp-head">
-      <div>
-        <div className="lap-pace-title">{t.title}</div>
-      </div>
+      <h2 className="card-title">{t.title}</h2>
       <div className="lapcmp-picks">
         {picker(lap, setLapPick, t.lap)}
         {picker(refLap, setRefPick, t.ref)}
@@ -134,7 +136,7 @@ export default function LapCompare({ laps, selectedLap, currentLap, trackLength,
   });
   // the two line-end labels sit at the ends of their lines, pushed apart when the lines end together
   let endA = ySpeed(a.pts[a.pts.length - 1].speed), endB = ySpeed(b.pts[b.pts.length - 1].speed);
-  if (Math.abs(endA - endB) < 13) { const mid = (endA + endB) / 2, up = endA <= endB ? -1 : 1; endA = mid + up * 6.5; endB = mid - up * 6.5; }
+  if (Math.abs(endA - endB) < 15) { const mid = (endA + endB) / 2, up = endA <= endB ? -1 : 1; endA = mid + up * 7.5; endB = mid - up * 7.5; }
   const marks = [{ d: Number(s2), label: 'S2' }, { d: Number(s3), label: 'S3' }].filter((m) => m.d > d0 && m.d < d1);
   const lost = losses.filter((c) => c.ms > 20).slice(0, 3);
   const gain = losses.length && losses[losses.length - 1].ms < -20 ? losses[losses.length - 1] : null;
@@ -191,8 +193,8 @@ export default function LapCompare({ laps, selectedLap, currentLap, trackLength,
         <span><i className="sw a" />{t.lapN(lap.lap)} · {msToLapTime(lap.time_ms)}</span>
         <span><i className="sw b" />{t.ref} · {t.lapN(refLap.lap)} · {msToLapTime(refLap.time_ms)}</span>
       </div>
-      <div className="lapcmp-plot">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t.title} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+      <div className="lapcmp-plot" ref={plot}>
+        <svg viewBox={`0 0 ${W} ${H}`} height={H} role="img" aria-label={t.title} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
           <defs>
             <clipPath id="lapcmp-up"><rect x={L} y={box.delta.y0} width={W - L - R} height={zeroY - box.delta.y0} /></clipPath>
             <clipPath id="lapcmp-down"><rect x={L} y={zeroY} width={W - L - R} height={box.delta.y1 - zeroY} /></clipPath>

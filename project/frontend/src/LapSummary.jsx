@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
+import { useWidth } from './useWidth';
 
 // Lap summary for the lap analysis tab: the numbers a driver asks for after a run (best, last, average pace,
 // theoretical best, consistency) and the pace lap by lap. Everything is worked out from the lap history the
-// backend already sends ({ lap, time: "1:38.675", sector1..3 }); nothing here is estimated.
+// backend already sends ({ lap, time: "1:38.675", sector1..3 }) and the game's own sector table; nothing here is
+// estimated.
 
 const TEXT = {
   ko: {
@@ -41,9 +43,15 @@ export function msToLapTime(ms) {
 
 const CLEAN_FACTOR = 1.05;   // a lap more than 5 % off the best (lap 1, pit laps, a spin) is left out of the pace figures
 
-export function summariseLaps(laps) {
+// A replayed lap carries its own sector times; a lap driven live does not, so those come from the sector table the
+// game sends (`sectors`: one row per lap).
+export function summariseLaps(laps, sectors) {
   const rows = (laps || [])
-    .map((l) => ({ lap: l.lap, ms: lapTimeToMs(l.time), s: [l.sector1, l.sector2, l.sector3].map(lapTimeToMs) }))
+    .map((l) => {
+      const own = [l.sector1, l.sector2, l.sector3].map(lapTimeToMs);
+      const game = own.every(Boolean) ? null : (sectors || []).find((h) => h.lap === l.lap);
+      return { lap: l.lap, ms: lapTimeToMs(l.time), s: game ? [game.sector1_ms, game.sector2_ms, game.sector3_ms] : own };
+    })
     .filter((r) => r.ms);
   if (!rows.length) return null;
   const best = rows.reduce((a, b) => (b.ms < a.ms ? b : a));
@@ -74,7 +82,8 @@ function Tile({ label, value, note, tone }) {
 // with its real time in the tooltip, so one slow lap does not flatten the rest.
 function PaceChart({ sum, t, selectedLap, onSelectLap }) {
   const [hover, setHover] = useState(null);
-  const W = 720, H = 168, L = 62, R = 14, T = 16, B = 26;
+  const [plot, W] = useWidth(720);
+  const H = 190, L = 70, R = 14, T = 20, B = 26;
   const { rows, best, clean } = sum;
   const top = Math.max(...clean.map((r) => r.ms), best.ms + 500);
   const span = Math.max(600, (top - best.ms) * 1.15);
@@ -91,8 +100,8 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
       <div className="lap-pace-head">
         <span className="lap-pace-title">{t.pace}</span>
       </div>
-      <div className="lap-pace-plot">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t.pace} onMouseLeave={() => setHover(null)}>
+      <div className="lap-pace-plot" ref={plot}>
+        <svg viewBox={`0 0 ${W} ${H}`} height={H} role="img" aria-label={t.pace} onMouseLeave={() => setHover(null)}>
           {ticks.map((ms, k) => (
             <g key={k}>
               <line x1={L} x2={W - R} y1={y(ms)} y2={y(ms)} className="lap-pace-grid" />
@@ -156,9 +165,9 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
   );
 }
 
-export default function LapSummary({ laps, language, selectedLap, onSelectLap }) {
+export default function LapSummary({ laps, sectors, language, selectedLap, onSelectLap }) {
   const t = TEXT[language === 'en' ? 'en' : 'ko'];
-  const sum = useMemo(() => summariseLaps(laps), [laps]);
+  const sum = useMemo(() => summariseLaps(laps, sectors), [laps, sectors]);
   if (!sum) return <div className="lap-summary lap-summary-empty">{t.none}</div>;
   const { best, last, clean, avg, sd, theo } = sum;
   const sec = (ms, d = 3) => (ms / 1000).toFixed(d);

@@ -1,4 +1,5 @@
 import React from 'react';
+import { word } from './words';
 
 // Stint forecast: where the tyres and the fuel will be at the flag if the stint goes on as it has. Wear per
 // lap comes from the wear recorded at the end of each lap of this stint (falling back to wear / laps on the
@@ -51,11 +52,11 @@ export function wearForecast({ wear, stint, laps, lap, totalLaps, progress = 0.5
   };
 }
 
-function Tile({ label, value, note, tone }) {
+function Tile({ label, value, unit, note, tone }) {
   return (
     <div className="lap-tile">
       <div className="lap-tile-label">{label}</div>
-      <div className={`lap-tile-value mono-num ${tone ? `tone-${tone}` : ''}`}>{value}</div>
+      <div className={`lap-tile-value mono-num ${tone ? `tone-${tone}` : ''}`}>{value}{unit && <span className="lap-tile-unit">{unit}</span>}</div>
       <div className="lap-tile-note">{note}</div>
     </div>
   );
@@ -74,7 +75,7 @@ export default function StintForecast({ wear, stint, laps, lap, totalLaps, progr
     <div className="stint-forecast">
       <div className="lap-pace-head">
         <span className="lap-pace-title">{t.title}</span>
-        <span className="lap-pace-note">{t.age(stint.tyre_age, stint.compound)}</span>
+        <span className="lap-pace-note">{t.age(stint.tyre_age, word(stint.compound, language))}</span>
       </div>
       <div className="lap-tiles stint-tiles">
         <Tile label={t.wearNow} value={`${f.now.toFixed(1)}%`} tone={f.now >= WEAR_LIMIT ? 'bad' : f.now >= 50 ? 'warn' : undefined}
@@ -85,7 +86,7 @@ export default function StintForecast({ wear, stint, laps, lap, totalLaps, progr
             tone={f.atFlag == null ? undefined : f.atFlag >= WEAR_LIMIT ? 'bad' : f.atFlag >= 55 ? 'warn' : 'good'}
             note={f.left != null ? t.lapsLeft(Math.ceil(f.left)) : ''} />
         )}
-        <Tile label={t.fuel} value={`${fuel > 0 ? '+' : fuel < 0 ? '−' : ''}${Math.abs(fuel).toFixed(2)} ${t.laps}`}
+        <Tile label={t.fuel} value={`${fuel > 0 ? '+' : fuel < 0 ? '−' : ''}${Math.abs(fuel).toFixed(2)}`} unit={t.laps}
           tone={!isRace ? undefined : fuel < -0.05 ? 'bad' : fuel < 0.2 ? 'warn' : 'good'} note={t.fuelKg(stint.fuel_kg)} />
       </div>
       {verdict && <p className={`stint-verdict ${fuelShort || pitSoon ? 'is-alert' : tight ? 'is-tight' : ''}`}>{verdict}</p>}

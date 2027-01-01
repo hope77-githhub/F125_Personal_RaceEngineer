@@ -69,6 +69,15 @@ def test_only_the_2026_packet_layout_is_read():
     assert parse_packet(packet(2025)) == (6, None)              # other car size: every car but the first was garbage
 
 
+def test_sample_numbers_are_not_shown_as_the_last_ones_received(monkeypatch):
+    """Before the first game data of a run the state holds the repository's sample race: the page must know it."""
+    monkeypatch.setattr(main, "_last_game_packet_at", 0.0)
+    assert main.game_status()["seen"] is False
+    monkeypatch.setattr(main, "_last_game_packet_at", time.time() - 3600)
+    status = main.game_status()
+    assert status["seen"] is True and status["live"] is False
+
+
 def test_a_game_sending_another_format_is_reported_until_it_is_put_right(monkeypatch):
     monkeypatch.setattr(main, "state_manager", StateManager(auto_preload=False))
     main.on_udp_packet_received(packet(2025))
@@ -104,7 +113,7 @@ def test_the_last_session_shown_at_start_is_not_called_live(app_port):
     with connect(f"ws://127.0.0.1:{app_port}/ws?port={free_udp_port()}", max_size=None) as ws:
         msg = json.loads(ws.recv())
     assert msg["status"] == "live"                               # there is something to look at ...
-    assert msg["game"] == {"live": False, "format": None, "udp_error": None}     # ... but no game
+    assert msg["game"] == {"live": False, "seen": False, "format": None, "udp_error": None}     # ... but no game
 
 
 # --------------------------------------------------------------------------- who may control the app

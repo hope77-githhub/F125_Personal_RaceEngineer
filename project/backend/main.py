@@ -158,11 +158,12 @@ def game_data_live(now=None):
 
 def game_status(now=None):
     """Sent to the dashboard with every live message. live: the game is sending now (False: what is on screen is
-    the last session). When nothing arrives, the reason if we know it: the game sends another UDP format, or
-    another program holds the UDP port."""
+    the last session). seen: it has sent something since the app started (False: what is on screen is the sample race
+    of docs/debug_payload.json, nothing of the user's). When nothing arrives, the reason if we know it: the game sends
+    another UDP format, or another program holds the UDP port."""
     now = time.time() if now is None else now
     other = _other_format[0] if _other_format and now - _other_format[1] < 10.0 else None
-    return {"live": game_data_live(now), "format": other, "udp_error": _udp_error}
+    return {"live": game_data_live(now), "seen": _last_game_packet_at > 0, "format": other, "udp_error": _udp_error}
 
 
 def radio_off_hint(now=None):
