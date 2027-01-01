@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from overlay_manager import OverlayManager, _port_busy_tcp
 from telemetry.encoder import encode_packet
 import app_paths
+import support
 
 app = FastAPI()
 # Our own page is served by this server, so it needs no CORS. Only the Vite dev server is another origin.
@@ -100,6 +101,7 @@ if os.path.exists(DEBUG_FILE_PATH):
         logger.warning(f"Failed to seed state_manager from debug_payload.json: {e}")
 
 latest_raw_packet_objs = {}
+_raw_session_uid = None      # the session those packets belong to
 _last_raw_dump_time = 0.0
 _live_clients = 0   # open live dashboards; raw packets are recorded to lapN.jsonl only while one is open
 # Recording retention: a session's recording is kept only while it is the one being recorded (unless the
@@ -181,7 +183,7 @@ def radio_off_hint(now=None):
 
 def on_udp_packet_received(data: bytes):
     """Callback function when UDP listener receives a packet."""
-    global _last_raw_dump_time, _other_format
+    global _last_raw_dump_time, _other_format, _raw_session_uid
     # (the TV overlay already has this packet: the listener's receive thread forwards it on arrival)
     packet_id, parsed_packet = parse_packet(data)
     fmt = packet_format(data)
@@ -195,11 +197,15 @@ def on_udp_packet_received(data: bytes):
         overlay_manager.on_game_packet(live=True)   # TV overlay switch ON: starts the overlay on the first game packet
         radio_off_hint()
         state_manager.update(packet_id, parsed_packet)
+        if parsed_packet.m_header.m_sessionUID != _raw_session_uid:     # a recording never mixes two sessions
+            _raw_session_uid = parsed_packet.m_header.m_sessionUID
+            latest_raw_packet_objs.clear()
         if packet_id != 3:      # events (button presses, speed traps ...) are not part of the recorded state
             latest_raw_packet_objs[f"packet_id_{packet_id}"] = parsed_packet
 
         current_time = time.time()
-        if _live_clients > 0 and current_time - _last_raw_dump_time > 0.2:  # record at 5Hz max, dashboard open
+        # record at 5Hz max, dashboard open, not the same moment over and over while the game is paused
+        if _live_clients > 0 and current_time - _last_raw_dump_time > 0.2 and not state_manager.game_paused:
             _last_raw_dump_time = current_time
             current_lap = 1
             try:
@@ -471,6 +477,12 @@ def recordings_keep_endpoint(body: RecordingsBody):
     """keep = false (default): a session's recording is deleted when the next session starts recording and
     when the app closes. keep = true: recordings stay, for replays."""
     return recordings.set_keep(body.keep)
+
+
+@app.get("/api/support")
+def support_endpoint():
+    """The account number of the coffee support notice, "" for no notice (project/support.txt)."""
+    return {"account": support.account()}
 
 
 @app.on_event("startup")

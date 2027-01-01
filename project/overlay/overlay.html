@@ -970,13 +970,9 @@
       const o = (s.hudOffsets || {})[id] || { dx: 0, dy: 0 };
       setCss(node, '--dx', o.dx); setCss(node, '--dy', o.dy);
     }
-    const hasData = s.visible !== undefined ? !!s.visible : !!s.connected;
-    // F1 AI Race Engineer: while the player sits in the garage or drives the pit lane, the overlay steps aside
-    // (not while spectating another car, and never in edit mode)
-    const inBox = ui.boxHide !== false && !!s.playerInBox && !s.spectating && !edit;
-    // ... and while the game is paused, so the pause menu and its screens are not covered
-    const pausedGame = ui.pauseHide !== false && !!s.gamePaused && !edit;
-    const live = (hasData || edit) && ui.all && !inBox && !pausedGame;
+    // F1 AI Race Engineer: the overlay steps aside without game data, while the game is paused, in the garage and
+    // the pit lane and when the race is over (server.js hideReason); never in edit mode
+    const live = edit || !s.hide;
     setOn(root, 'live', live);
     setCss(el.left, 'display', ui.tower ? '' : 'none');
     setCss(el.onboardCard, 'display', ui.onboard ? 'flex' : 'none');

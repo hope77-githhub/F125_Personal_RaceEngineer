@@ -56,6 +56,9 @@ or show-desktop it takes the top again within half a second, without ever taking
   viewed car, so it covers far less of the left edge of the track in a race.
 - **Hidden while paused** — the whole HUD goes away while the game reports a pause, so it never covers the pause menu
   (can be switched off in `/control`).
+- **Hidden when the race is over** — from the moment your own race ends (finish, retirement, disqualification) or the
+  game ends the session, until the next session starts; a flashback to before the crash brings it back. Nothing of
+  the last session is drawn in a new one: the HUD waits for the session, the cars and the drivers' names.
 
 ## Control panel and hotkeys
 
@@ -143,6 +146,7 @@ stays at exactly zero for over a second can hide it even if it is still required
 | `node check-dump.js` | Checks parsing of the packets recorded in `dump/` |
 | `node check-turns.js` | Tests turn learning on a synthetic track |
 | `node check-halo-fit.js` | Tests the halo auto-fit on synthetic TV Pod frames (positions, sizes, ultrawide, covered halo) |
+| `node check-hide.js` | Checks when the HUD leaves the screen and comes back: no data, pause, garage and pit lane, end of the race, new session |
 | `node check-window.js` | Checks that the window starts and registers its hotkeys, without opening it |
 | `node server.js` + `node replay-dump.js` | Replays the recorded packets to a local server (a frozen sample, not a moving lap) |
 
@@ -151,7 +155,8 @@ stays at exactly zero for over a second can hide it even if it is still required
 The page draws at most about 60 times a second (also on 120/144 Hz monitors) and only touches the parts of the HUD
 whose value changed: a frame of the race layout changes about 8 DOM nodes instead of rewriting about 290, and the
 script time per frame went from roughly 0.9 ms to 0.2 ms (measured on the demo race in Chromium). While the HUD is
-hidden (pause, pits, switched off) nothing is drawn.
+hidden (pause, pits, race over, switched off) nothing is drawn, and after about a second the window itself leaves the
+screen, so nothing is composited over the game's menus or the desktop.
 
 Delay behind the game: the server pushes a frame to the page as soon as a car-telemetry packet arrives (instead of
 on a fixed 20 ms timer), and the page's smoothing delay follows the time between packets (about 25 ms at 60 Hz,

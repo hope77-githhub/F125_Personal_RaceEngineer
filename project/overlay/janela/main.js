@@ -12,6 +12,7 @@ let haloFit = null;   // halo auto-fit (../halo-fit.js); without it the hotkey j
 try { haloFit = require(path.join(__dirname, '..', 'halo-fit.js')); } catch (_) {}
 
 let setEditMode = () => {};
+let setOnScreen = () => {};
 let requestAutofit = () => {};
 function post(pathname, action) {
   const body = JSON.stringify(action);
@@ -34,7 +35,7 @@ function getJson(pathname) {
 
 // Edit mode: the window stops being click-through (mouse and focus) while ui.edit is on.
 // It polls the server, so the /control page button turns the mode on too; the same poll picks up the
-// /control "Auto-fit" button (ui.autofit is a request counter).
+// /control "Auto-fit" button (ui.autofit is a request counter), and whether there is anything to draw (onScreen).
 let lastAutofit = null;
 function pollUi() {
   http.get(apiUrl, res => {
@@ -43,13 +44,14 @@ function pollUi() {
     res.on('end', () => {
       try {
         const ui = JSON.parse(body);
+        setOnScreen(ui.onScreen !== false);
         setEditMode(!!ui.edit);
         const n = Number(ui.autofit) || 0;
         if (lastAutofit !== null && n > lastAutofit) requestAutofit();
         lastAutofit = n;
       } catch (_) {}
     });
-  }).on('error', () => {});
+  }).on('error', () => setOnScreen(false));
 }
 
 app.whenReady().then(() => {
@@ -79,14 +81,23 @@ app.whenReady().then(() => {
   // (Alt+Tab back into it), which pushed this window behind it when it was raised only once at start. While the
   // overlay runs it takes the top of the always-on-top band again every half second, after a minimise
   // (Win+D / show desktop) and on blur — never taking focus, so the game keeps the keyboard and mouse.
-  let shown = false;
+  // While there is nothing to draw (no game data, paused, in the garage, race over: server.js hideReason) the
+  // window leaves the screen: even an empty one is composited over the game's menus or the desktop.
+  const LEAVE_AFTER_POLLS = 3;      // the page fades out first (0.3 s); a poll is 0.4 s
+  let ready = false, onScreen = false, offPolls = 0;
   const keepOnTop = () => {
-    if (!shown || win.isDestroyed()) return;
+    if (!ready || !onScreen || win.isDestroyed()) return;
     if (win.isMinimized() || !win.isVisible()) win.showInactive();
     win.setAlwaysOnTop(true, 'screen-saver', 1);
     win.moveTop();
   };
-  win.once('ready-to-show', () => { win.showInactive(); shown = true; keepOnTop(); });
+  setOnScreen = (on) => {
+    offPolls = on ? 0 : offPolls + 1;
+    if (on === onScreen || (!on && offPolls < LEAVE_AFTER_POLLS)) return;
+    onScreen = on;
+    if (on) keepOnTop(); else if (!win.isDestroyed()) win.hide();
+  };
+  win.once('ready-to-show', () => { ready = true; keepOnTop(); });
   win.on('minimize', keepOnTop);
   win.on('blur', keepOnTop);
   setInterval(keepOnTop, 500);

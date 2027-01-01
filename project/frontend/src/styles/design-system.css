@@ -962,6 +962,18 @@ body {
 .setup-row-select { width: auto; max-width: 150px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
 .setup-start { width: 100%; margin-top: 24px; }
 
+/* coffee support notice: below the start button, the account number itself is the copy button */
+.support { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-top: 40px; }
+.support-text { margin: 0; font-size: 13px; line-height: 1.55; color: var(--color-body); }
+.support-text strong { display: block; font-size: 15px; font-weight: 600; color: var(--color-ink); }
+.support-copy { display: inline-flex; align-items: center; gap: 14px; min-height: 44px; padding: 0 6px 0 16px; border: 1px solid var(--color-hairline); border-radius: var(--rounded-pill); background: var(--color-canvas); color: var(--color-ink); font: inherit; font-size: 14px; cursor: pointer; transition: border-color .15s; }
+.support-copy:hover { border-color: var(--color-muted-soft); }
+.support-copy:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.support-account { white-space: nowrap; user-select: text; }
+.support-account .mono-num { margin-left: 4px; font-weight: 600; }
+.support-label { min-width: 88px; padding: 6px 12px; border-radius: var(--rounded-pill); background: var(--color-surface-strong); font-size: 13px; font-weight: 600; text-align: center; transition: background-color .15s, color .15s; }
+.support-copy.is-done .support-label { background: var(--color-ink); color: var(--color-on-dark); }
+
 .switch { position: relative; flex-shrink: 0; width: 46px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: #c9ced6; cursor: pointer; transition: background-color .15s; }
 .switch.is-on { background: var(--color-primary); }
 .switch-knob { position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(10, 11, 13, .3); transition: transform .15s; }

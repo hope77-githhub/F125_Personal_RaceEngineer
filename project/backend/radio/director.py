@@ -49,6 +49,8 @@ class RadioDirector:
         if prev is None or prev.session_type != snap.session_type:
             self.queue = []
             return                      # the first tick only sets the baseline
+        if snap.finished and not prev.finished:
+            self.queue = []             # the race is over: what was still waiting is about a race that no longer runs
         self._now = snap.t
         for mod in situations.MODULES:
             try:

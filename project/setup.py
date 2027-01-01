@@ -79,6 +79,10 @@ def include_files():
     ]
     if os.path.exists(_src("docs", "debug_payload.json")):
         files.append((_src("docs", "debug_payload.json"), os.path.join("docs", "debug_payload.json")))
+    if os.path.exists(_src("support.txt")):          # the account number of the coffee support notice
+        files.append((_src("support.txt"), "support.txt"))
+    else:
+        print("No support.txt: this build shows no coffee support notice (see support.example.txt)")
     return files
 
 
@@ -196,7 +200,7 @@ APP_PACKAGES = ["telemetry", "state_mgmt", "circuit_data", "radio"]
 build_exe_options = {
     "build_exe": TARGET_DIR,
     "packages": packages_to_ship(),
-    "includes": ["app_paths", "overlay_manager", "backend.main"],
+    "includes": ["app_paths", "overlay_manager", "support", "backend.main"],
     "excludes": [
         "tkinter", "test", "unittest", "pytest", "_pytest", "IPython", "numpy", "pandas", "scipy",
         "matplotlib", "PIL", "torch", "torchvision", "torchaudio", "PyQt5", "PyQt6", "PySide6",

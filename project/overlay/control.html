@@ -122,11 +122,11 @@ for (const [component, id] of Object.entries(scaleControls)) {
     }, 150);
   });
 }
+const HIDDEN = { box: 'you are in the box', paused: 'the game is paused', finished: 'the race is over' };
 events.onmessage = e => { const s = JSON.parse(e.data), u = s.ui;
   latestState = s; loadProfile(); loadScales();
   document.getElementById('status').textContent = (s.connected ? 'Game connected' : s.paused ? 'Game paused (data frozen)' : 'No game data (start a session with UDP telemetry on)')
-    + (s.connected && u.boxHide && s.playerInBox && !s.spectating ? ' · hidden: you are in the box' : '')
-    + (s.connected && u.pauseHide && s.gamePaused ? ' · hidden: the game is paused' : '');
+    + (s.connected && HIDDEN[s.hide] ? ' · hidden: ' + HIDDEN[s.hide] : '');
   for (const btn of document.querySelectorAll('#toggles button')) {
     const on = !!u[btn.dataset.toggle];
     btn.textContent = (on ? '● ' : '○ ') + btn.dataset.label; btn.classList.toggle('on', on); btn.classList.toggle('off', !on);

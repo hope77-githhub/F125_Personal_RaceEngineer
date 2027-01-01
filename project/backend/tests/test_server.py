@@ -21,6 +21,7 @@ from websockets.sync.client import connect
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 logging.disable(logging.CRITICAL)
 import main  # noqa: E402  (module import only: no server, no startup clean-up)
+from state_mgmt.manager import StateManager  # noqa: E402
 from telemetry.f1_types.router import parse_packet  # noqa: E402
 from telemetry.listener import F1UDPListener  # noqa: E402
 
@@ -67,7 +68,8 @@ def test_only_the_2026_packet_layout_is_read():
     assert parse_packet(packet(2025)) == (6, None)              # other car size: every car but the first was garbage
 
 
-def test_a_game_sending_another_format_is_reported_until_it_is_put_right():
+def test_a_game_sending_another_format_is_reported_until_it_is_put_right(monkeypatch):
+    monkeypatch.setattr(main, "state_manager", StateManager(auto_preload=False))
     main.on_udp_packet_received(packet(2025))
     status = main.game_status()
     assert status["format"] == 2025 and not status["live"]
@@ -207,3 +209,40 @@ def test_ctrl_c_ends_the_program_without_an_error_report(monkeypatch):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     main.run(port=port, open_browser=False)
+
+
+def recorded(monkeypatch):
+    """What the recorder is handed from now on: a list of {"packet_id_N": packet} snapshots."""
+    got = []
+    monkeypatch.setattr(main.recorder, "submit", lambda at, packets, track, lap: got.append(packets))
+    monkeypatch.setattr(main, "_live_clients", 1)
+    monkeypatch.setattr(main.overlay_manager, "on_game_packet", lambda live=False: None)
+    monkeypatch.setattr(main, "state_manager", StateManager(auto_preload=False))
+    main.latest_raw_packet_objs.clear()
+    return got
+
+
+def game_packet(pid, uid, **fields):
+    from telemetry.f1_types.router import PACKET_TYPES
+    pkt = PACKET_TYPES[pid]()
+    pkt.m_header.m_packetFormat, pkt.m_header.m_packetId, pkt.m_header.m_sessionUID = 2026, pid, uid
+    for name, value in fields.items():
+        setattr(pkt, name, value)
+    return bytes(pkt)
+
+
+def test_a_recording_never_mixes_two_sessions(monkeypatch):
+    got = recorded(monkeypatch)
+    for pid, uid in ((4, 7), (1, 7), (2, 8)):
+        main._last_raw_dump_time = 0.0
+        main.on_udp_packet_received(game_packet(pid, uid))
+    assert sorted(got[1]) == ["packet_id_1", "packet_id_4"]
+    assert sorted(got[2]) == ["packet_id_2"]                # the new session's own packet only
+
+
+def test_a_pause_is_not_recorded(monkeypatch):
+    got = recorded(monkeypatch)
+    for paused, expected in ((0, 1), (1, 1), (1, 1), (0, 2)):
+        main._last_raw_dump_time = 0.0
+        main.on_udp_packet_received(game_packet(1, 9, m_gamePaused=paused))
+        assert len(got) == expected

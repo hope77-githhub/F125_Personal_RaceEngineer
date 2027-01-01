@@ -23,15 +23,20 @@ class Game:
 
     def __init__(self, track_id=4, rival=True, damage=True):
         self.m = StateManager(auto_preload=False)
-        self.frame = 0
+        self.frame, self.uid = 0, 99
         self.rival, self.damage = rival, damage
         self.wear = {ME: 0.0, AHEAD: 0.0}
+        self.track_id = track_id
+        self.session()
+
+    def session(self, safety_car=0, spectating=0):
         s = PacketSessionData()
-        s.m_trackId, s.m_trackLength, s.m_sessionType, s.m_totalLaps = track_id, TRACK_LEN, 15, 50
+        s.m_trackId, s.m_trackLength, s.m_sessionType, s.m_totalLaps = self.track_id, TRACK_LEN, 15, 50
+        s.m_safetyCarStatus, s.m_isSpectating = safety_car, spectating
         self._send(1, s)
 
     def _send(self, pid, pkt):
-        pkt.m_header.m_packetId, pkt.m_header.m_sessionUID = pid, 99
+        pkt.m_header.m_packetId, pkt.m_header.m_sessionUID = pid, self.uid
         pkt.m_header.m_frameIdentifier, pkt.m_header.m_playerCarIndex = self.frame, ME
         self.m.update(pid, pkt)
 
@@ -186,3 +191,34 @@ def test_a_cached_analysis_made_with_the_wrong_track_is_not_used(tmp_path, monke
         m = StateManager(auto_preload=False)
         m.preload_circuit_laps("circuit_Las_Vegas")
         assert len(m.lap_history[0]) == kept
+
+
+def test_a_new_race_does_not_start_with_the_state_of_the_last_one():
+    """The game sends wear, names and the session a few times a second or every few seconds. Until they come, a new
+    race must not be judged by those of the race before: the engineer called "box, the tyres are finished" on lap 1."""
+    g = Game()
+    g.drive(1, wear=70.0)
+    g.session(safety_car=3)                       # the last thing the old session said: formation lap
+    assert g.m.has_live_data()
+    g.uid, g.damage = 100, False                  # restarted; the new wear has not come yet
+    g.drive(1, upto=30)
+    assert not g.m.has_live_data()                # the session itself is still the old one: nothing to show
+    g.session()
+    calls = []
+    for d in range(30, 1500, 15):
+        g.drive(1, start=d, upto=d + 15)
+        call = g.m.radio_tick()
+        if call:
+            calls.append(call["text"])
+    assert g.m._car_wear(ME) == [0.0] * 4
+    assert not [c for c in calls if "ox" in c or "formation" in c.lower()], calls
+
+
+def test_the_engineer_is_silent_while_we_only_watch_a_race():
+    g = Game()
+    g.session(spectating=1)
+    calls = []
+    for d in range(0, 3000, 15):
+        g.drive(1, start=d, upto=d + 15)
+        calls.append(g.m.radio_tick())
+    assert not any(calls)

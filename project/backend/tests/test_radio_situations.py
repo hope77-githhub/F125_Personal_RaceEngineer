@@ -105,6 +105,16 @@ def test_the_most_important_call_goes_first_and_old_calls_expire():
     assert d.take(1009.0) is None
 
 
+def test_a_call_still_waiting_at_the_flag_is_dropped():
+    d = RadioDirector()
+    d.observe(race(lap=20))
+    d.observe(race(t=1001.0, lap=20))
+    d.say("gap_ahead", "gap_ahead_2_0")                # its turn never came on the last lap
+    d.observe(race(t=1002.0, lap=20, result_status=3))
+    assert d.take(1002.0).situation.id == "finish"
+    assert d.take(1003.0) is None
+
+
 def test_a_newer_call_of_the_same_situation_replaces_the_waiting_one():
     d = RadioDirector()
     d.observe(race())

@@ -382,6 +382,11 @@ class StateManager:
 
     def _reset_session_state(self):
         """Forget everything that belongs to the previous session."""
+        # its last packets too: the wear, the names and the safety car of the old session would be taken for the
+        # new one's until the game sends them again (the names only every 5 s)
+        self.session = self.participants = self.lap_data = self.car_setups = None
+        self.car_telemetry = self.car_telemetry2 = self.car_status = self.car_damage = self.motion = None
+        self._car_kinematics = {}
         self.lap_history = {i: [] for i in range(24)}
         self.telemetry_buffer = {i: [] for i in range(24)}
         self.current_laps = {i: 0 for i in range(24)}
@@ -1594,6 +1599,16 @@ class StateManager:
     # everything for every car; the dashboard is fed by state_mgmt/stream.py, which sends the rows every tick
     # and a car's detail only for the cars on screen, and only the parts that changed.
 
+    def _only_watching(self):
+        """Spectating, without a race of our own that has ended."""
+        return (self.session is not None and safe_int(getattr(self.session, "m_isSpectating", 0)) == 1
+                and self.lap_data is not None
+                and self.lap_data.m_lapData[self.player_car_index].m_resultStatus < 3)
+
+    @property
+    def game_paused(self):
+        return self.session is not None and safe_int(getattr(self.session, "m_gamePaused", 0)) == 1
+
     def has_live_data(self):
         return all([self.session, self.lap_data, self.car_telemetry])
 
@@ -1793,11 +1808,11 @@ class StateManager:
         return out
 
     def radio_tick(self, radio=True, is_replay=False):
-        """The engineer's call for this tick, if any. Live: not while the game is paused."""
+        """The engineer's call for this tick, if any. Live: not while the game is paused, and not while we only
+        watch a race (our own may just have ended: that is still said)."""
         if not radio:
             return None
-        paused = safe_int(getattr(self.session, "m_gamePaused", 0)) == 1 if self.session else False
-        if paused and not is_replay:
+        if not is_replay and (self.game_paused or self._only_watching()):
             return None
         return self.evaluate_voice_triggers(is_replay=is_replay)
 

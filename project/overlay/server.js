@@ -65,6 +65,17 @@ try {
 
 // ----------------------------------------------------------------- state ---
 
+const blankCar = (i) => ({
+  idx: i, pos: 0, name: '', code: 'C' + String(i + 1).padStart(2, '0'),
+  team: 255, color: '', num: 0, ai: 1,
+  lastLap: 0, curLap: 0, bestLap: 0, bestFromHistory: false, lastSectors: [0, 0, 0], completedLapNum: 0,
+  gapFront: 0, gapLeader: 0,
+  totalDist: 0,   // F1 AI Race Engineer: metres driven in the session (lapped cars: "+1 LAP" in the tower)
+  lap: 0, pit: 0, sector: 0, s1: 0, s2: 0, bs1: 0, bs2: 0, bs3: 0, bl1: 0, bl2: 0, bl3: 0,
+  status: 0, result: 0, invalid: 0, penalties: 0,
+  tyre: 0, tyreAge: 0,
+});
+
 const state = {
   connected: false,
   lastPacketAt: 0,
@@ -100,6 +111,9 @@ const state = {
   hudOffsets,
   visible: false,   // game data has arrived (the HUD stays on screen even while the game is paused)
   playerInBox: false,   // F1 AI Race Engineer: the player's car is in the garage or the pit lane (lap data)
+  playerDone: false,    // F1 AI Race Engineer: the player's own race is over: finished, retired, disqualified (lap data)
+  sessionOver: false,   // F1 AI Race Engineer: the game has ended the session (SEND event, final classification)
+  hide: 'no data',      // F1 AI Race Engineer: why the overlay is off the screen, '' while it is on (hideReason)
   radio: null,      // F1 AI Race Engineer: team radio card { id, text (engineer), driver, speakFrom, speakUntil, hideAt }
   // F1 AI Race Engineer: the viewed car's condition for the car status card. wear: tyre wear in % (null until
   // the car damage packet arrives); fuelLaps: laps of fuel in hand (+) or short (-); damage in %
@@ -111,16 +125,7 @@ const state = {
     overtakeAvailable: null, overtakeActive: null, overtakeActivationDistance: 0,
     regulations2026: null },
   ers: { store: 0, mode: 0 },
-  cars: Array.from({ length: MAX_CARS }, (_, i) => ({
-    idx: i, pos: 0, name: '', code: 'C' + String(i + 1).padStart(2, '0'),
-    team: 255, color: '', num: 0, ai: 1,
-    lastLap: 0, curLap: 0, bestLap: 0, bestFromHistory: false, lastSectors: [0, 0, 0], completedLapNum: 0,
-    gapFront: 0, gapLeader: 0,
-    totalDist: 0,   // F1 AI Race Engineer: metres driven in the session (lapped cars: "+1 LAP" in the tower)
-    lap: 0, pit: 0, sector: 0, s1: 0, s2: 0, bs1: 0, bs2: 0, bs3: 0,
-    status: 0, result: 0, invalid: 0, penalties: 0,
-    tyre: 0, tyreAge: 0,
-  })),
+  cars: Array.from({ length: MAX_CARS }, (_, i) => blankCar(i)),
 };
 
 // -------------------------------------------------------------- parsers ---
@@ -191,7 +196,14 @@ function parseLapData(buf) { // id 2
     c.result = buf.readUInt8(o + 45);
     // F1 AI Race Engineer: driver status 0 = in the garage (practice / qualifying menus), pit status 1 = pit lane,
     // 2 = in the pit box. The game sends 0 / 1 for the whole time the car sits in the garage.
-    if (i === state.player) state.playerInBox = c.status === 0 || c.pit > 0;
+    if (i === state.player) {
+      state.playerInBox = c.status === 0 || c.pit > 0;
+      // Result status 2 = active, 3 and up = finished, did not finish, disqualified, not classified, retired. It is
+      // read again with every packet, so a flashback to before the crash puts the overlay back. Someone who only
+      // watches a race has no race of their own to finish.
+      if (c.result === 2 && !state.spectating && seenInSession.has(1)) playerDrove = true;
+      state.playerDone = c.result >= 3 && (playerDrove || !state.spectating);
+    }
     if (i === state.viewCar) {
       state.car.lapDistance = buf.readFloatLE(o + 20);
       state.car.lapNum = c.lap;
@@ -396,6 +408,7 @@ function parseEvent(buf) { // id 3: one-off broadcast events
     state.safetyDelta = { seconds: null, available: false, updatedAt: 0, lastNonZeroAt: 0 };
   } else if (code === 'SSTA' || code === 'LGOT' || code === 'SEND') {
     state.redFlag = false;
+    if (code !== 'LGOT') setSessionOver(code === 'SEND');
   } else if (code === 'FLBK') {
     state.redFlag = false;
     state.fastestLap = null;
@@ -427,6 +440,33 @@ function markCarData() {
   if (onCarData) onCarData();
 }
 
+// F1 AI Race Engineer: what has to be known of a session before the overlay draws it: the session (1), the cars (2)
+// and who drives them (4). The game sends the names only every 5 s. When they do not come, it is drawn without.
+const NEEDED = [1, 2, 4], NEEDED_WITHIN_MS = 6000;
+const seenInSession = new Set();
+let sessionSeenAt = 0, playerDrove = false, overAt = 0, sessionTime = 0;
+
+function setSessionOver(over) {
+  state.sessionOver = over;
+  overAt = sessionTime;
+}
+
+// Another session: nothing of the last one may stay on screen, not its drivers, flags or damage either.
+function startSession() {
+  seenInSession.clear();
+  sessionSeenAt = Date.now();
+  playerDrove = false;
+  setSessionOver(false);
+  state.cars.forEach((c, i) => Object.assign(c, blankCar(i)));
+  state.best = { lap: 0, s1: 0, s2: 0, s3: 0 };
+  state.playerInBox = state.playerDone = state.spectating = state.gamePaused = state.redFlag = false;
+  state.safetyCar = state.yellowZones = 0;
+  state.fastestLap = null;
+  state.safetyDelta = { seconds: null, available: false, updatedAt: 0, lastNonZeroAt: 0 };
+  state.health = { wear: null, fuelLaps: null, damage: { wing: 0, rearWing: 0, floor: 0, diffuser: 0, sidepod: 0, engine: 0, gearbox: 0 } };
+  lastFastestKey = '';
+}
+
 function handlePacket(buf) {
   if (buf.length < HEADER) return;
   const id = buf.readUInt8(6);
@@ -434,19 +474,11 @@ function handlePacket(buf) {
   const format = buf.readUInt16LE(0);
   if (format !== 2025 && format !== 2026) return;
   const uid = buf.subarray(7, 15).toString('hex');
-  if (state.sessionUid && state.sessionUid !== uid) {
-    for (const c of state.cars) {
-      c.lastLap = c.curLap = c.bestLap = c.bs1 = c.bs2 = c.bs3 = c.bl1 = c.bl2 = c.bl3 = 0;
-      c.bestFromHistory = false;
-      c.lastSectors = [0, 0, 0]; c.completedLapNum = 0;
-    }
-    state.best = { lap: 0, s1: 0, s2: 0, s3: 0 };
-    state.redFlag = false;
-    state.fastestLap = null;
-    state.safetyDelta = { seconds: null, available: false, updatedAt: 0, lastNonZeroAt: 0 };
-    state.health = { wear: null, fuelLaps: null, damage: { wing: 0, rearWing: 0, floor: 0, diffuser: 0, sidepod: 0, engine: 0, gearbox: 0 } };
-    lastFastestKey = '';
-  }
+  sessionTime = buf.readFloatLE(15);
+  if (state.sessionUid !== uid) startSession();
+  // the session clock runs on behind the results screen; when it goes back the session was started again
+  else if (state.sessionOver && sessionTime < overAt - 1) setSessionOver(false);
+  seenInSession.add(id);
   state.sessionUid = uid;
   state.connected = true;
   state.lastPacketAt = Date.now();
@@ -483,6 +515,7 @@ function handlePacket(buf) {
     else if (id === 11) parseSessionHistory(buf);
     else if (id === 2) parseLapData(buf);
     else if (id === 4) parseParticipants(buf);
+    else if (id === 8) setSessionOver(true);   // final classification: the results screen
     else if (id === 6) parseCarTelemetry(buf, state.viewCar);
     else if (id === 7) parseCarStatus(buf, state.viewCar);
     else if (id === 10) parseCarDamage(buf, state.viewCar);
@@ -745,6 +778,19 @@ function updateHudOffset(action) {
   return true;
 }
 
+// F1 AI Race Engineer: the overlay is there for driving. This is the one place that decides it, for the page
+// (overlay.html), the window (janela/main.js takes itself off the screen too) and the control panel. '' = on screen.
+function hideReason() {
+  const ui = state.ui;
+  if (ui.edit) return '';                                    // the HUDs are being arranged
+  if (!state.visible) return 'no data';
+  if (!ui.all) return 'off';
+  if (ui.pauseHide && state.gamePaused) return 'paused';     // the pause menu and its screens stay clear
+  if (state.sessionOver || state.playerDone) return 'finished';
+  if (ui.boxHide && state.playerInBox && !state.spectating) return 'box';   // garage, pit lane
+  return '';
+}
+
 const HIDE_AFTER_MS = 3000;   // the game sends 60 packets a second while driving: 3 s of none means it stopped
 function refreshLink() {
   const idle = Date.now() - state.lastPacketAt;
@@ -752,7 +798,9 @@ function refreshLink() {
   state.paused = state.lastPacketAt > 0 && idle >= 3000;
   // F1 AI Race Engineer: the HUD shows only while the game sends data. After HIDE_AFTER_MS without a packet (game
   // closed, menus, a pause in which the game stops sending) it steps aside, and comes back with the next packet.
-  state.visible = state.lastPacketAt > 0 && idle < HIDE_AFTER_MS;
+  const known = NEEDED.every(id => seenInSession.has(id)) || Date.now() - sessionSeenAt >= NEEDED_WITHIN_MS;
+  state.visible = state.lastPacketAt > 0 && idle < HIDE_AFTER_MS && known;
+  state.hide = hideReason();
   const delta = state.safetyDelta;
   delta.available = (state.safetyCar === 1 || state.safetyCar === 2)
     && Date.now() - delta.updatedAt < 1000 && Date.now() - delta.lastNonZeroAt < 1000;
@@ -843,7 +891,9 @@ const server = http.createServer((req, res) => {
     req.on('close', () => clients.delete(res));
   } else if (req.method === 'GET' && url === '/api/ui') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(state.ui));
+    refreshLink();
+    // onScreen: the window is needed, for the HUD or for a notice at the bottom (janela/main.js)
+    res.end(JSON.stringify({ ...state.ui, onScreen: !state.hide || Date.now() < state.ui.toastUntil }));
   } else if (url === '/state') {
     refreshLink();
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -907,4 +957,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { state, handlePacket, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset, parseCarDamage };
+module.exports = { state, handlePacket, refreshLink, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset, parseCarDamage };

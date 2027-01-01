@@ -10,3 +10,6 @@ project/build/
 
 # recording retention setting + ledger (state_mgmt/recordings.py)
 project/backend/data/_recordings.json
+
+# account number of the coffee support notice (copy of support.example.txt)
+project/support.txt

@@ -108,7 +108,7 @@ What it shows:
 * **Halo HUD** — speed in km/h and mph, gear, RPM, brake and throttle, battery, boost and overtake mode, active aero (DRS before 2026), the next turn. Made for the TV-pod camera; it fits itself to each team's car.
 * **Smooth motion** — the game sends 60 updates a second but they arrive unevenly. The overlay draws up to 60 times a second, rewrites only the parts that changed, and interpolates speed, RPM, pedals, battery, gaps and the lap and session clocks between updates, predicting a short way ahead when an update is late, so nothing steps or freezes. Each update is pushed to the screen as it arrives and the smoothing delay adapts to the update rate, so what you see is on average about 0.03 s behind the game (at 60 Hz; about 0.06 s before).
 * **Team radio card** — while the engineer talks: your surname, car number and a waveform in the team colour, the team logo, and the message, typed out during the radio chime so it is complete when the voice starts.
-* **Steps aside** — while the game is paused, while your car is in the garage or the pit lane, and 3 s after the game stops sending data (menus, game closed).
+* **Steps aside** — while the game is paused, while your car is in the garage or the pit lane, when your race is over (finished, retired, disqualified, results screen), and 3 s after the game stops sending data (menus, game closed). It is back as soon as you drive again or a new session starts. While it is hidden its window leaves the screen too.
 * Official logos and fonts are not included; drop your own into `project/overlay/local-assets/`.
 
 The game sends UDP to one port only, so the app receives on 20777 and forwards every packet to the overlay on 20778 the moment it arrives. Replays feed the overlay too.

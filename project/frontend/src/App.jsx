@@ -8,6 +8,7 @@ import LapSummary from './LapSummary';
 import LapCompare from './LapCompare';
 import LiveDelta from './LiveDelta';
 import StintForecast from './StintForecast';
+import SupportNotice from './SupportNotice';
 import GameNotice, { gameNotice } from './GameNotice';
 import { createStreamStore } from './streamStore';
 import { loadSetup, saveSetup } from './setupStore';
@@ -3891,6 +3892,8 @@ function SetupPage({ onStart }) {
         <button type="button" onClick={start} className="btn-pill-cta setup-start">
           {useRawReplay ? s.startReplay : s.startLive}
         </button>
+
+        <SupportNotice language={language} />
       </main>
       )}
       <CornerMapModal open={cornerMapOpen} onClose={() => setCornerMapOpen(false)} language={language} />
