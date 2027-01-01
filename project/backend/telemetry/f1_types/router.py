@@ -31,10 +31,22 @@ PACKET_TYPES = {
     16: PacketCarTelemetry2Data,
 }
 
+# m_packetFormat of the structures above ("UDP Format" in the game's telemetry settings). The 2025 format has 22
+# cars of other sizes (car telemetry: 60 bytes a car instead of 59): read with these structures, every car but
+# the first comes out as garbage.
+PACKET_FORMAT = 2026
+
+
+def packet_format(data: bytes):
+    """The UDP format a packet was sent in (2025, 2026 ...), None when it is not a game packet."""
+    return int.from_bytes(data[:2], "little") if len(data) >= 29 else None
+
+
 def parse_packet(data: bytes):
     """
     Reads the first 29 bytes to determine packet ID,
     then parses the entire byte array into the correct ctypes Structure.
+    A packet in another format than PACKET_FORMAT is not read: (packet ID, None).
     """
     if len(data) < 29:
         return None, None
@@ -42,6 +54,8 @@ def parse_packet(data: bytes):
     # Read just the header first
     header = PacketHeader.from_buffer_copy(data[:29])
     packet_id = header.m_packetId
+    if header.m_packetFormat != PACKET_FORMAT:
+        return packet_id, None
     
     # Check if we support this packet type
     if packet_id in PACKET_TYPES:

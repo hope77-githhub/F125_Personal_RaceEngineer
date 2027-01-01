@@ -8,6 +8,7 @@ This module indexes recorded frames by session so replay / preload can use one s
 """
 import json
 import os
+import re
 
 SESSION_TYPE_NAMES = {
     0: "Unknown",
@@ -21,6 +22,12 @@ SESSION_TYPE_NAMES = {
 }
 
 INDEX_FILE = "_sessions_index_v1.json"
+
+
+def circuit_folder(track_name):
+    """Recording folder of a track: "Las Vegas" -> "circuit_Las_Vegas". The recorder writes to it, and the replay
+    and the restart after a crash look the track up by it, so the rule lives in one place."""
+    return "circuit_" + re.sub(r'[^a-zA-Z0-9_\-]', '_', str(track_name))
 
 
 def recorded_circuits(data_dir):

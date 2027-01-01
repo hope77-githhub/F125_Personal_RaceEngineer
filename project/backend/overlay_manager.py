@@ -117,6 +117,9 @@ def _kill_tree(proc):
 
 
 class OverlayManager:
+    WINDOW_SHORT_LIFE_S = 20.0   # a window that closes by itself sooner than this did not start properly ...
+    WINDOW_TRIES = 3             # ... and after this many in a row it is not opened again until the switch is used
+
     def __init__(self, project_dir, udp_port=None, http_port=None):
         self.dir = os.path.join(project_dir, "overlay")
         self.window_dir = os.path.join(self.dir, "janela")
@@ -142,6 +145,8 @@ class OverlayManager:
         self.last_live_packet = 0.0     # last packet from the real game (replays excluded)
         self._starting = False
         self._retry_at = 0.0
+        self._window_started_at = 0.0
+        self._window_failures = 0       # windows in a row that closed right after they opened
 
     def _load_enabled(self):
         try:
@@ -196,8 +201,11 @@ class OverlayManager:
         flags = 0
         if IS_WIN:
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, creationflags=flags)
+        try:
+            proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, creationflags=flags)
+        finally:
+            log.close()          # the program has its own handle
         self._job.add(proc)  # dies with this app, however it exits
         return proc
 
@@ -211,6 +219,7 @@ class OverlayManager:
             return self.stop()
         self.last_error = None
         self._retry_at = 0.0
+        self._window_failures = 0
         if not self.electron_installed:
             self.install_window(wait=False)
         elif time.time() - self.last_game_packet < 5:
@@ -229,7 +238,26 @@ class OverlayManager:
             return
         if not self.electron_installed:
             return                            # never download Electron without a click
+        if not self.window_running and not self._window_may_open(now):
+            return
         self._auto_start_async()
+
+    def _window_may_open(self, now):
+        """The window is not running: may the next game packet open it? stop() forgets its process, so one we
+        still know has closed by itself. After a normal run it may open again at once. One that closed right
+        after it opened (damaged install, graphics driver, antivirus) waits longer each time and is given up
+        after WINDOW_TRIES, instead of being started again with every packet, 60 times a second."""
+        if self.window_proc is not None:
+            short = now - self._window_started_at < self.WINDOW_SHORT_LIFE_S
+            self.window_proc = None
+            self._window_failures = self._window_failures + 1 if short else 0
+            if self._window_failures >= self.WINDOW_TRIES:
+                self.last_error = "The overlay window closes right after it opens - see overlay/overlay-run.log"
+                logger.warning(self.last_error)
+            elif short:
+                self._retry_at = now + 15.0 * self._window_failures
+                return False
+        return self._window_failures < self.WINDOW_TRIES
 
     def _auto_start_async(self):
         if self._starting:
@@ -253,7 +281,8 @@ class OverlayManager:
             return "off"
         if self.installing:
             return "installing"
-        if not self.node or (self.last_error and not self.server_running):
+        if (not self.node or self._window_failures >= self.WINDOW_TRIES
+                or (self.last_error and not self.server_running)):
             return "error"
         if not self.electron_installed:
             return "needs_install"
@@ -562,6 +591,7 @@ class OverlayManager:
         self.window_proc = self._spawn(
             [self.node, self.electron_cli, "."], self.window_dir,
             {"OVERLAY_URL": f"http://127.0.0.1:{self.http_port}/"})
+        self._window_started_at = time.time()
         logger.info("TV overlay window started")
 
     def _start_window_after_install(self):

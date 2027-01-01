@@ -53,9 +53,9 @@ pip install -r project/requirements.txt
 python project/run_app.py
 ```
 
-The browser opens at `http://localhost:8080` (add `--no-browser` to stop that).
+The browser opens at `http://localhost:8080` (add `--no-browser` to stop that). Only this PC can open it; add `--host 0.0.0.0` to let other devices on your network in.
 
-1. **In the game** (Settings → Telemetry): UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate **60 Hz**.
+1. **In the game** (Settings → Telemetry): UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate **60 Hz** · UDP Format **2026**.
 2. **In the app**: keep **LIVE** selected and the **Engineer radio** switch on, then click **Start LIVE**.
 3. Start a Practice, Qualifying or Race session. Keep the dashboard open: it plays the radio.
 

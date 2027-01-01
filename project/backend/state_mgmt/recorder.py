@@ -20,9 +20,10 @@ import json
 import logging
 import os
 import queue
-import re
 import threading
 import time
+
+from .sessions import circuit_folder
 
 logger = logging.getLogger(__name__)
 
@@ -97,10 +98,7 @@ class Recorder:
         return data, texts
 
     def folder_for(self, track_id):
-        name = "unknown"
-        if track_id != -1:
-            name = re.sub(r'[^a-zA-Z0-9_\-]', '_', str(self.track_names.get(track_id, track_id)))
-        return f"circuit_{name}"
+        return circuit_folder("unknown" if track_id == -1 else self.track_names.get(track_id, track_id))
 
     def write(self, timestamp, packets, track_id, lap):
         data, texts = self._convert(packets)

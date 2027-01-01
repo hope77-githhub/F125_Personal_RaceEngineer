@@ -17,6 +17,7 @@ the "keep recordings" setting, TV overlay switch / layouts / learned turn maps) 
 afterwards, so rebuilding never loses it.
 """
 import fnmatch
+import importlib.util
 import os
 import re
 import shutil
@@ -48,6 +49,7 @@ USER_DATA = [
     "overlay/halo-layouts.json",
     "overlay/hud-scales.json",
     "overlay/hud-offsets.json",
+    "overlay/hud-prefs.json",
     "overlay/curvas",
 ]
 # Overlay files that are local artefacts, not part of the program.
@@ -91,13 +93,35 @@ def check_not_running():
         sys.exit(f"{EXE_NAME} is running. Close it (its console window) and build again.")
 
 
+def is_installed(name):
+    return importlib.util.find_spec(name) is not None
+
+
+def packages_to_ship():
+    """Every package the app needs, and of the optional ones those installed here: cx_Freeze stops with an
+    ImportError at a listed package it cannot find."""
+    return REQUIRED_PACKAGES + [p for p in OPTIONAL_PACKAGES if is_installed(p)] + APP_PACKAGES
+
+
+def check_packages():
+    """Runs before the previous build is deleted, so a missing package does not cost the working one."""
+    missing = [p for p in REQUIRED_PACKAGES if not is_installed(p)]
+    if missing:
+        sys.exit(f"Missing packages: {', '.join(missing)}. Install them with:\n"
+                 f'  "{sys.executable}" -m pip install cx_Freeze -r requirements.txt')
+
+
 def build_web_ui():
     """Rebuild frontend/dist from frontend/src so the build never ships a stale web UI."""
     frontend = _src("frontend")
     npm = shutil.which("npm.cmd") or shutil.which("npm")
-    if not npm or not os.path.isdir(os.path.join(frontend, "node_modules")):
-        print("! npm or frontend/node_modules missing: using the existing frontend/dist as is")
+    if not npm:
+        print("! npm not found: shipping the existing frontend/dist, which may be older than frontend/src.\n"
+              "  Install Node.js 18+ and build again to be sure.")
         return
+    if not os.path.isdir(os.path.join(frontend, "node_modules")):      # a fresh checkout
+        print("Installing the web UI's packages (npm ci)...")
+        subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=frontend, check=True)
     print("Building the web UI (npm run build)...")
     subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
 
@@ -163,15 +187,15 @@ def copy_overlay():
 
 
 # ---------------------------------------------------------------------------------------------- cx_Freeze
+# server stack; uvicorn picks its loop / HTTP / WebSocket implementations by import string
+REQUIRED_PACKAGES = ["uvicorn", "fastapi", "starlette", "pydantic", "pydantic_core", "anyio", "h11", "websockets", "click"]
+OPTIONAL_PACKAGES = ["httptools", "wsproto"]     # used by uvicorn when they are there; requirements.txt has neither
+# the app (backend/ is on sys.path, as in run_app.py)
+APP_PACKAGES = ["telemetry", "state_mgmt", "circuit_data", "radio"]
+
 build_exe_options = {
     "build_exe": TARGET_DIR,
-    "packages": [
-        # server stack; uvicorn picks its loop / HTTP / WebSocket implementations by import string
-        "uvicorn", "fastapi", "starlette", "pydantic", "pydantic_core", "anyio", "h11", "httptools",
-        "websockets", "wsproto", "click",
-        # the app (backend/ is on sys.path, as in run_app.py)
-        "telemetry", "state_mgmt", "circuit_data", "radio",
-    ],
+    "packages": packages_to_ship(),
     "includes": ["app_paths", "overlay_manager", "backend.main"],
     "excludes": [
         "tkinter", "test", "unittest", "pytest", "_pytest", "IPython", "numpy", "pandas", "scipy",
@@ -193,6 +217,7 @@ def run_setup():
 
 if any(cmd in sys.argv[1:] for cmd in ("build", "build_exe")):
     check_not_running()
+    check_packages()
     build_web_ui()
     build_exe_options["include_files"] = include_files()   # after the web UI build: its file names change
     set_user_data_aside()

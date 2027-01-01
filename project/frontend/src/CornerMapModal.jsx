@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
-const API = 'http://localhost:8080';
+import { API } from './api';
 
 const txt = {
   en: {
@@ -30,7 +30,7 @@ const txt = {
     export: 'Export JSON',
     matches: 'Mapped as',
     noData: 'Load a racing line file (.txt / .csv) or the track reference line to start.',
-    offline: 'Backend not reachable on :8080. The calibration tool still works with a local file.',
+    offline: 'App server not reachable. The calibration tool still works with a local file.',
     calibHint: 'Upload telemetry, tune the parameters and export the corner config for backend/circuit_data.',
     legendEntry: 'Entry',
     legendApex: 'Apex',
@@ -64,7 +64,7 @@ const txt = {
     export: 'JSON 내보내기',
     matches: '매핑 코너',
     noData: '레이싱 라인 파일(.txt / .csv)을 열거나 서킷 기준 라인을 불러오세요.',
-    offline: '백엔드(:8080)에 연결할 수 없습니다. 로컬 파일로는 캘리브레이션 도구를 사용할 수 있습니다.',
+    offline: '앱 서버에 연결할 수 없습니다. 로컬 파일로는 캘리브레이션 도구를 사용할 수 있습니다.',
     calibHint: '텔레메트리를 올리고 파라미터를 조정한 뒤 backend/circuit_data용 코너 설정을 내보냅니다.',
     legendEntry: '진입',
     legendApex: '에이펙스',

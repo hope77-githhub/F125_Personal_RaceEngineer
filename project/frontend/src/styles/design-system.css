@@ -664,6 +664,10 @@ body {
 .dash-tab-title { font-size: 15px; font-weight: 600; line-height: 1.3; }
 .dash-tab-desc { font-size: 11px; line-height: 1.3; color: var(--color-muted); white-space: nowrap; }
 .dash-session { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 8px 0; }
+/* why the live view has no live data (GameNotice.jsx), under the tabs */
+.game-notice { padding: 10px var(--spacing-xl); text-align: center; font-size: 13px; line-height: 1.5; color: var(--color-body); background-color: var(--color-surface-soft); border-bottom: 1px solid var(--color-hairline); }
+.game-notice strong { color: var(--color-ink); font-weight: 600; }
+.game-notice.is-alert { border-left: 4px solid var(--color-semantic-down); }
 
 /* voice clip tester: folded away under the team radio */
 .dash-voice-test { border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 12px; }

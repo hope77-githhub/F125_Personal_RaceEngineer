@@ -37,6 +37,7 @@ class DashboardStream:
         self._cars = {}          # car index -> what was last sent of its detail
         self._detail_at = 0.0
         self._detail_now = True  # first message, or the focus changed: send the detail without waiting
+        self.replay_manager = None   # the StateManager of the replay this connection plays (main.replay_telemetry_loop)
         self.background = False  # the dashboard window is hidden: the live loop slows down to 10 messages a second
 
     def set_focus(self, car_id):

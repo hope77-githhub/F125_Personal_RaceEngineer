@@ -13,7 +13,7 @@ if defined F1_PYTHON (
     set "PY=python"
 )
 
-"%PY%" -c "import cx_Freeze, fastapi, uvicorn" 2>nul
+"%PY%" -c "import cx_Freeze, fastapi, uvicorn, websockets" 2>nul
 if errorlevel 1 (
     echo %PY% is missing cx_Freeze or the app's packages. Install them with:
     echo   "%PY%" -m pip install cx_Freeze -r requirements.txt

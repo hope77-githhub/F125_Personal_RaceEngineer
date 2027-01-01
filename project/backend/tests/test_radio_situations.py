@@ -729,3 +729,17 @@ def test_every_position_of_the_grid_has_its_own_sentences_and_none_is_rounded():
     assert far == [["pit_entry"], ["pit_exit_medium"]]
     assert keys(race(position=23), race(t=1001.0, position=23, result_status=3)) == []
 
+
+
+def test_manager_talks_about_slow_laps_through_a_whole_race():
+    """The live lap history of a car used to stop growing at 12 laps, and with it these calls."""
+    m, me, _ahead, _behind = manager()
+    said = []
+    for lap in range(8, 29, 5):                              # laps 8, 13, 18, 23 and 28 are 1.3 s slower
+        m.lap_history[0] = [{"lap": n, "time_ms": 91300 if n == lap else 90000, "flags": {}}
+                            for n in range(max(1, lap - 11), lap + 1)]        # the last 12 laps
+        me.m_currentLapNum, me.m_lapDistance = lap + 1, 900.0
+        ev = tick(m)
+        if ev and ev["badge"] == "PACE" and ev["title"] not in said:
+            said.append(ev["title"])
+    assert said == [f"Lap {n}: off the pace" for n in (8, 13, 18, 23, 28)]

@@ -53,9 +53,9 @@ pip install -r project/requirements.txt
 python project/run_app.py
 ```
 
-브라우저가 `http://localhost:8080`으로 열려요(열지 않으려면 `--no-browser`).
+브라우저가 `http://localhost:8080`으로 열려요(열지 않으려면 `--no-browser`). 이 PC에서만 열리고, 같은 네트워크의 다른 기기에서도 열려면 `--host 0.0.0.0`을 붙여요.
 
-1. **게임 설정**(설정 → 텔레메트리): UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate **60Hz**.
+1. **게임 설정**(설정 → 텔레메트리): UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate **60Hz** · UDP Format **2026**.
 2. **앱 시작 화면**: **LIVE**가 선택되고 **엔지니어 무전** 스위치가 켜진 상태에서 **LIVE 시작**을 눌러요.
 3. 게임에서 Practice, Qualifying, Race 세션을 시작해요. 무전은 대시보드가 재생하니 대시보드를 열어 두세요.
 

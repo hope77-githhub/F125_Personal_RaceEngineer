@@ -21,7 +21,7 @@ if not FROZEN:   # from source: the backend imports its packages as top-level (t
 def main():
     parser = argparse.ArgumentParser(description="F1 AI Race Engineer (API + web UI)")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 lets other devices on the network in")
     parser.add_argument("--no-browser", action="store_true", help="don't open the web UI in a browser")
     args = parser.parse_args()
 
@@ -39,7 +39,8 @@ if __name__ == "__main__":
             traceback.print_exc()
         if FROZEN:
             # started by a double-click: keep the console open so the error can be read
-            # (uvicorn exits with code 1 when the port is taken, e.g. the app is already running)
+            if isinstance(e, SystemExit) and isinstance(e.code, str):
+                print(f"\n{e.code}")        # the reason (Python would print it only after this window is closed)
             print("\nF1RaceEngineer stopped with an error. Press Enter to close this window.")
             try:
                 input()

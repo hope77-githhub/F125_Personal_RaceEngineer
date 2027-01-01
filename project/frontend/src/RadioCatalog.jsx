@@ -1,13 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { API } from './api';
 
 // Engineer radio catalogue (QA page): every situation the engineer calls, by topic, with its trigger, an example
 // call and a play button. The data comes from backend/radio through /api/radio/catalog, so the list is always
 // what the app can actually say.
-
-const API =
-  window.location.port === '5173' || window.location.port === '5174'
-    ? 'http://localhost:8080'
-    : `${window.location.protocol}//${window.location.host}`;
 
 const T = {
   ko: {
@@ -21,7 +17,7 @@ const T = {
     noAudio: '음성 없음',
     sessions: { practice: '프랙티스', qualifying: '퀄리파잉', race: '레이스' },
     priority: (p) => (p >= 100 ? '최우선' : p >= 85 ? '긴급' : p >= 70 ? '중요' : p >= 50 ? '보통' : '분위기'),
-    offline: '백엔드(8080)에 연결되지 않았어요.',
+    offline: '앱 서버에 연결되지 않았어요.',
     sent: '보냈어요',
   },
   en: {
@@ -35,7 +31,7 @@ const T = {
     noAudio: 'No audio',
     sessions: { practice: 'Practice', qualifying: 'Qualifying', race: 'Race' },
     priority: (p) => (p >= 100 ? 'Critical' : p >= 85 ? 'Urgent' : p >= 70 ? 'Important' : p >= 50 ? 'Normal' : 'Colour'),
-    offline: 'No connection to the backend (8080).',
+    offline: 'No connection to the app server.',
     sent: 'Sent',
   },
 };

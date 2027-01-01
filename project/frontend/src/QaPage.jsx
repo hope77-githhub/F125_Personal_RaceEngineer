@@ -1,17 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import RadioCatalog from './RadioCatalog';
 import { Segmented } from './ui';
+import { API } from './api';
 
 // QA tab (main screen): what the TV overlay can show and which game data it is getting.
 //  - source "live": the real overlay fed by F1 25 (port 8090)
 //  - source "demo": a simulated race / qualifying on its own overlay server (port 8095), no game needed
 // Backend: GET /api/qa/overlay, POST /api/qa/overlay/demo, POST /api/qa/overlay/ui (backend/main.py).
-
-// the backend that served this page (normally :8080); the Vite dev server (:5173) talks to :8080
-const API =
-  typeof window !== 'undefined' && window.location.protocol.startsWith('http') && window.location.port !== '5173'
-    ? window.location.origin
-    : 'http://localhost:8080';
 
 const PACKETS = {
   0: 'Motion',
@@ -113,7 +108,7 @@ const T = {
     yes: '예',
     no: '아니오',
     scNames: ['없음', 'SC', 'VSC', '포메이션 랩'],
-    backendDown: '백엔드(8080)에 연결되지 않았어요.',
+    backendDown: '앱 서버에 연결되지 않았어요.',
   },
   en: {
     title: 'QA test',
@@ -160,7 +155,7 @@ const T = {
     yes: 'Yes',
     no: 'No',
     scNames: ['None', 'SC', 'VSC', 'Formation lap'],
-    backendDown: 'No connection to the backend (8080).',
+    backendDown: 'No connection to the app server.',
   },
 };
 

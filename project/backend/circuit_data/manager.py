@@ -64,8 +64,11 @@ class CircuitDataManager:
 
         file_name = self.track_file_map.get(track_id)
         if not file_name:
-            logger.info(f"Unknown track_id {track_id}, falling back to catalunya for reference track")
-            file_name = "tracks/catalunya_2020_racingline.txt"
+            # reverse layouts, Madrid: no line of their own. Another track's line would put the car, the corner
+            # names and the G figures in the wrong place, so these tracks have none.
+            logger.info(f"No racing line for track_id {track_id}")
+            self._full_cache[track_id] = []
+            return []
 
         file_path = os.path.join(self.data_dir, file_name)
         if not os.path.exists(file_path):
@@ -175,7 +178,7 @@ class CircuitDataManager:
         return compact
 
     def has_corner_data(self, track_id: int) -> bool:
-        """True only for tracks with their own corner definition file (get_corners falls back to Catalunya)."""
+        """True only for tracks with their own corner definition file (get_corners returns [] for the others)."""
         return track_id in self.corner_file_map
 
     def corner_track_ids(self):
@@ -208,7 +211,9 @@ class CircuitDataManager:
         if track_id in self._corners_cache:
             return self._corners_cache[track_id]
 
-        file_name = self.corner_file_map.get(track_id, "catalunya_2020_racingline_corners.json")
+        file_name = self.corner_file_map.get(track_id)
+        if not file_name:
+            return []
         file_path = os.path.join(self.circuit_data_dir, file_name)
 
         if not os.path.exists(file_path):

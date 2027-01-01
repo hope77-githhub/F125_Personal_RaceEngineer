@@ -7,8 +7,9 @@ import os
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from telemetry.listener import F1UDPListener
-from telemetry.f1_types.router import parse_packet
+from telemetry.f1_types.router import parse_packet, packet_format, PACKET_FORMAT
 from state_mgmt.manager import StateManager, TRACK_MAP, ENGINEER_VOICE_CLIPS
 from state_mgmt.sessions import (list_sessions, session_frame_refs, frame_session_uid, packet_session_uid,
                                  recorded_circuits, latest_recorded_circuit)
@@ -17,15 +18,16 @@ from state_mgmt.recordings import Recordings
 from state_mgmt.recorder import Recorder
 from state_mgmt.stream import DashboardStream
 from pydantic import BaseModel
-from overlay_manager import OverlayManager
+from overlay_manager import OverlayManager, _port_busy_tcp
 from telemetry.encoder import encode_packet
 import app_paths
 
 app = FastAPI()
+# Our own page is served by this server, so it needs no CORS. Only the Vite dev server is another origin.
+DEV_ORIGINS = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (5173, 5174)]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=DEV_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -42,6 +44,20 @@ async def _always_revalidate_html(request, call_next):
     if response.headers.get("content-type", "").startswith("text/html"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+def _own_page(headers):
+    """True for our own page, the dev server, and programs (they send no Origin). A browser always names the page
+    a request comes from, so a website open in another tab cannot press this app's buttons."""
+    origin = headers.get("origin")
+    return not origin or origin in DEV_ORIGINS or origin.split("://", 1)[-1] == headers.get("host")
+
+
+@app.middleware("http")
+async def _only_from_our_own_page(request, call_next):
+    if request.method == "POST" and not _own_page(request.headers):
+        return JSONResponse({"error": "not allowed from another website"}, status_code=403)
+    return await call_next(request)
 
 BASE_DIR = app_paths.PROJECT_DIR   # project/ from source, the .exe's folder in the cx_Freeze build
 DEBUG_FILE_PATH = os.path.join(BASE_DIR, "docs", "debug_payload.json")
@@ -97,7 +113,7 @@ def ensure_udp_listener(port=20777, update_rate=60):
     """One app-wide listener for the game's UDP stream, started at launch, so the TV overlay can come up on
     the first game packet even before a dashboard is opened. Dashboards reuse it; it is not stopped when a
     dashboard closes."""
-    global udp_listener
+    global udp_listener, _udp_error
     if udp_listener is not None and udp_listener.port == port and udp_listener.is_listening:
         return udp_listener
     if udp_listener:
@@ -106,9 +122,11 @@ def ensure_udp_listener(port=20777, update_rate=60):
     try:
         udp_listener.start()
     except OSError as e:
-        logger.warning(f"UDP {port} not available: {e}")
-        udp_listener = None
+        if _udp_error != port:
+            logger.warning(f"UDP {port} not available: {e}")
+        udp_listener, _udp_error = None, port
         return None
+    _udp_error = None
     asyncio.create_task(udp_listener.listen(on_udp_packet_received))
     return udp_listener
 
@@ -116,6 +134,9 @@ def ensure_udp_listener(port=20777, update_rate=60):
 _no_dashboard_since = None   # game data has been flowing since then with no LIVE dashboard connected
 _radio_hint_at = 0.0         # when the "engineer radio off" notice was last shown on the TV overlay
 _last_game_packet_at = 0.0
+_udp_error = None            # the UDP port we could not open (another program has it), None when it is open
+_other_format = None         # (UDP format, when) of the last packet in a format this app does not read
+_ui_port = 8080              # port of the web UI, set by run()
 RADIO_HINT_AFTER_S, RADIO_HINT_EVERY_S = 15.0, 600.0
 
 
@@ -126,6 +147,15 @@ def game_data_live(now=None):
     """The game has sent a packet in the last few seconds (live UDP, not the seeded snapshot)."""
     now = time.time() if now is None else now
     return _last_game_packet_at > 0 and now - _last_game_packet_at < RADIO_NEEDS_DATA_WITHIN_S
+
+
+def game_status(now=None):
+    """Sent to the dashboard with every live message. live: the game is sending now (False: what is on screen is
+    the last session). When nothing arrives, the reason if we know it: the game sends another UDP format, or
+    another program holds the UDP port."""
+    now = time.time() if now is None else now
+    other = _other_format[0] if _other_format and now - _other_format[1] < 10.0 else None
+    return {"live": game_data_live(now), "format": other, "udp_error": _udp_error}
 
 
 def radio_off_hint(now=None):
@@ -143,7 +173,7 @@ def radio_off_hint(now=None):
         _no_dashboard_since = now
         return False
     if now - _no_dashboard_since >= RADIO_HINT_AFTER_S and now - _radio_hint_at >= RADIO_HINT_EVERY_S:
-        if overlay_manager.toast("ENGINEER RADIO OFF - open localhost:8080 and start in LIVE mode"):
+        if overlay_manager.toast(f"ENGINEER RADIO OFF - open localhost:{_ui_port} and start in LIVE mode"):
             _radio_hint_at = now
             return True
     return False
@@ -151,10 +181,17 @@ def radio_off_hint(now=None):
 
 def on_udp_packet_received(data: bytes):
     """Callback function when UDP listener receives a packet."""
-    global _last_raw_dump_time
+    global _last_raw_dump_time, _other_format
     # (the TV overlay already has this packet: the listener's receive thread forwards it on arrival)
     packet_id, parsed_packet = parse_packet(data)
+    fmt = packet_format(data)
+    if fmt not in (None, PACKET_FORMAT):
+        _other_format = (fmt, time.time())               # the dashboard asks for the right setting (game_status)
+        if fmt == 2025:
+            overlay_manager.on_game_packet(live=True)    # the TV overlay reads this format too
+        return
     if parsed_packet:
+        _other_format = None
         overlay_manager.on_game_packet(live=True)   # TV overlay switch ON: starts the overlay on the first game packet
         radio_off_hint()
         state_manager.update(packet_id, parsed_packet)
@@ -570,7 +607,7 @@ async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: s
         session = max(sessions, key=lambda x: x["frames"])["uid"] if sessions else None
     session_meta = next((x for x in sessions if x["uid"] == str(session)), None)
 
-    replay_manager = StateManager(auto_preload=False)
+    replay_manager = stream.replay_manager = StateManager(auto_preload=False)
     replay_manager.preload_circuit_laps(circuit, session_uid=session)
     global _active_replay_manager
     _active_replay_manager = replay_manager
@@ -730,15 +767,25 @@ async def replay_telemetry_loop(websocket: WebSocket, update_rate: int, units: s
         logger.info("Replay sequence finished, looping from beginning...")
 
 
+def _int_param(value, default, low, high):
+    """A whole number from the address, or the default when it is missing, not a number or out of range."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return number if low <= number <= high else default
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    global udp_listener
-
+    if not _own_page(websocket.headers):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
 
     query_params = websocket.query_params
-    port = int(query_params.get("port", 20777))
-    update_rate = int(query_params.get("rate", 60))
+    port = _int_param(query_params.get("port"), 20777, 1, 65535)
+    update_rate = _int_param(query_params.get("rate"), 60, 1, 60)
     units = query_params.get("units", "metric")
     replay = query_params.get("replay", "false").lower() == "true"
     circuit = query_params.get("circuit") or None
@@ -761,7 +808,8 @@ async def websocket_endpoint(websocket: WebSocket):
         try:
             await replay_telemetry_loop(websocket, update_rate, units, circuit=circuit, lap=lap, speed=speed, loop=loop, session=session, stream=stream)
         finally:
-            _active_replay_manager = None
+            if _active_replay_manager is stream.replay_manager:    # not when a replay in another tab took over
+                _active_replay_manager = None
             reader.cancel()
         return
 
@@ -770,11 +818,16 @@ async def websocket_endpoint(websocket: WebSocket):
     _live_clients += 1
     base_period = 1.0 / max(1, min(60, update_rate))
     next_at = time.monotonic()
+    retry_udp_at = next_at + 5.0
     try:
         while not reader.done():
+            if udp_listener is None and time.monotonic() >= retry_udp_at:      # the port may be free again
+                retry_udp_at = time.monotonic() + 5.0
+                ensure_udp_listener(port, update_rate)
             # the engineer talks only about a session the game is sending now: not about the snapshot seeded at
             # start-up (debug_payload.json), not after the game stopped sending, not while it is paused
             payload = stream.message(state_manager, radio=game_data_live())
+            payload["game"] = game_status()
             await websocket.send_json(payload)
             period = max(base_period, 0.1) if stream.background else base_period
             if payload.get("status") != "live":
@@ -815,28 +868,58 @@ def _open_browser_when_ready(server, url, timeout=30.0):
         logger.warning(f"Could not open a browser ({e}); open {url} yourself")
 
 
-def run(host="0.0.0.0", port=8080, open_browser=True):
-    """Start the API + web UI on one port and open the browser when it is up.
+def _this_app_answers_on(port):
+    """True when the program on a TCP port is this app (it answers with its recordings status)."""
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        conn.request("GET", "/api/recordings")
+        return "recording_session" in json.loads(conn.getresponse().read())
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def run(host="127.0.0.1", port=8080, open_browser=True):
+    """Start the API + web UI on one port and open the browser when it is up. Started again while it is already
+    running, it only opens the page of the running one.
+    host: 127.0.0.1 = this PC only; 0.0.0.0 = every device on the network may open and control the app.
     Set F1_NO_BROWSER=1 (or pass --no-browser) to skip opening the browser."""
     import threading
+    import webbrowser
     import uvicorn
+    global _ui_port
+    _ui_port = port
     url = f"http://localhost:{port}"
+    open_browser = open_browser and os.environ.get("F1_NO_BROWSER", "").strip() not in ("1", "true", "yes")
+    if _port_busy_tcp(port):
+        if not _this_app_answers_on(port):
+            raise SystemExit(f"Port {port} is in use by another program. "
+                             f"Close that program, or start this app with --port {port + 1}.")
+        print(f"F1 AI Race Engineer is already running: {url}")
+        if open_browser:
+            webbrowser.open(url)
+        return
     print("=" * 65)
     print("  F1 AI Race Engineer - Real-time Pit Wall Telemetry & Radio")
     print(f"  Web UI: {url}")
     print("  Listening for F1 UDP Telemetry on 20777")
     print("=" * 65)
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
-    if open_browser and os.environ.get("F1_NO_BROWSER", "").strip() not in ("1", "true", "yes"):
+    if open_browser:
         threading.Thread(target=_open_browser_when_ready, args=(server, url), daemon=True).start()
-    server.run()
+    try:
+        server.run()
+    except KeyboardInterrupt:     # Ctrl+C: the server has already stopped cleanly
+        pass
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="F1 AI Race Engineer server (API + web UI)")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 lets other devices on the network in")
     parser.add_argument("--no-browser", action="store_true", help="don't open the web UI in a browser")
     args = parser.parse_args()
     run(host=args.host, port=args.port, open_browser=not args.no_browser)

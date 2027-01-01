@@ -1,5 +1,6 @@
 from circuit_data.manager import CircuitDataManager
-from state_mgmt.sessions import frame_session_uid, packet_session_uid, session_name, session_group, latest_recorded_circuit
+from state_mgmt.sessions import (frame_session_uid, packet_session_uid, session_name, session_group,
+                                 latest_recorded_circuit, circuit_folder)
 from state_mgmt import engineer_brain, setup_analysis, lap_debrief
 from radio import lines as radio_lines, situations as radio_situations, snapshot as radio_snapshot
 from radio.calls import IMPORTANT as RADIO_IMPORTANT, URGENT as RADIO_URGENT
@@ -37,7 +38,8 @@ TRACK_MAP = {
     41: "Zandvoort (Reverse)", 42: "Madrid",
 }
 
-NAME_TO_TRACK_ID = {v.lower(): k for k, v in TRACK_MAP.items()}
+# recording folder (circuit_Las_Vegas) -> track ID, by the rule the recorder names the folders with
+FOLDER_TO_TRACK_ID = {circuit_folder(v).lower(): k for k, v in TRACK_MAP.items()}
 
 # Red Bull Engineer Voice Clips Configuration
 ENGINEER_VOICE_CLIPS = [
@@ -154,6 +156,9 @@ def speed_and_gear_to_rpm(spd_kph, gear):
 
 class StateManager:
     SAMPLES_PER_LAP = 300
+    RIVAL_LAPS_KEPT = 12     # laps kept of every other car (its best one always stays); the driver's are all kept
+    LAP_START_M = 300.0      # the tyre wear at the start of a lap is read in its first metres only
+    RIVAL_TRACE_GAP_M = 60.0 # a rival's trace covers a corner when it has a point this near its entry and its exit
     _manifest_cache = None   # voice manifest: {"checked", "mtime", "clips"}, shared by every manager
 
     def __init__(self, auto_preload=True):
@@ -207,6 +212,7 @@ class StateManager:
         # gaps at the end of the lap. Feed tyre-wear calls, pace calls and the Q&A answers.
         self._lap_flags = {}       # {lap: {"sc": bool, "pit": bool}}
         self._lap_tyre_acc = {}    # {lap: {"surf": [4], "inner": [4], "n": int}}
+        self._lap_start_wear = {}  # {car_idx: average tyre wear at the start of its current lap}
 
         if auto_preload:
             try:
@@ -251,7 +257,7 @@ class StateManager:
                     t_name = TRACK_MAP.get(t_id, "")
                     if t_name:
                         # only laps already recorded in THIS session (e.g. after an app restart)
-                        self.preload_circuit_laps(f"circuit_{t_name}", player_idx=self.player_car_index,
+                        self.preload_circuit_laps(circuit_folder(t_name), player_idx=self.player_car_index,
                                                   session_uid=self.session_uid)
         elif packet_id == 2:
             self.lap_data = packet
@@ -393,6 +399,7 @@ class StateManager:
         self._preloaded_session_uid = None
         self._lap_flags = {}
         self._lap_tyre_acc = {}
+        self._lap_start_wear = {}
 
     @property
     def session_type(self):
@@ -639,15 +646,7 @@ class StateManager:
         if not os.path.exists(circuit_path):
             return
 
-        raw_name = folder.replace("circuit_", "").lower()
-        track_id = NAME_TO_TRACK_ID.get(raw_name, -1)
-        if track_id == -1:
-            if "catalunya" in raw_name:
-                track_id = 4
-            elif "austria" in raw_name:
-                track_id = 17
-            elif "monaco" in raw_name:
-                track_id = 5
+        track_id = FOLDER_TO_TRACK_ID.get(folder.lower(), -1)
 
         if track_id != -1:
             self.current_track_id = track_id
@@ -676,9 +675,11 @@ class StateManager:
                 if not lap_files or os.path.getmtime(cache_path) >= latest_mtime:
                     with open(cache_path, "r", encoding="utf-8") as cf:
                         cached = json.load(cf)
-                    self._apply_cached_preload(cached, player_idx)
-                    logger.info(f"Loaded pre-parsed lap & corner cache from {cache_path}")
-                    return
+                    if self._cache_fits_track(cached, track_id):
+                        self._apply_cached_preload(cached, player_idx)
+                        logger.info(f"Loaded pre-parsed lap & corner cache from {cache_path}")
+                        return
+                    logger.info(f"{cache_path} was analysed with another track's corners: reading the laps again")
             except Exception as e:
                 logger.warning(f"Failed to read cache {cache_path}: {e}")
 
@@ -842,9 +843,7 @@ class StateManager:
                 if detected_player in best_by_car and len(best_by_car[detected_player]) >= 40:
                     raw_segments_by_lap[lap_num] = best_by_car
                     if wear_start is not None and wear_end is not None and wear_end >= wear_start:
-                        wear_by_lap[lap_num] = round(max(0.8, wear_end - wear_start), 2)
-                    else:
-                        wear_by_lap[lap_num] = round(1.15 + (lap_num % 4) * 0.12, 2)
+                        wear_by_lap[lap_num] = round(wear_end - wear_start, 2)
             except Exception as e:
                 logger.error(f"Error parsing {fpath or f'lap {lap_num}'} in preload: {e}")
 
@@ -890,10 +889,8 @@ class StateManager:
                 lap_ms = last_lap_ms_by_file_lap.get(lap_num, 0)
             if lap_ms <= 0 and p_seg:
                 lap_ms = safe_int(p_seg[-1].get("lap_time_ms", 0))
-            if lap_ms <= 0:
-                lap_ms = 78500 if self.current_track_id == 4 else 67497
 
-            lap_str = self._format_ms(lap_ms)
+            lap_str = self._format_ms(lap_ms) if lap_ms > 0 else "-"
             if 0 < lap_ms < best_time_ms:
                 best_time_ms = lap_ms
 
@@ -915,8 +912,8 @@ class StateManager:
                 "sector2": s2_str,
                 "sector3": s3_str,
                 "delta": "---",
-                "avg_tyre_wear_lap": wear_by_lap.get(lap_num, 1.25),
-                "tyre_wear_consumed": wear_by_lap.get(lap_num, 1.25),
+                "avg_tyre_wear_lap": wear_by_lap.get(lap_num),
+                "tyre_wear_consumed": wear_by_lap.get(lap_num),
                 "telemetry_points": enriched_pts,
                 "corners": corners,
             })
@@ -963,6 +960,14 @@ class StateManager:
 
         self._apply_cached_preload(cache_payload, player_idx)
 
+    def _cache_fits_track(self, cached, track_id):
+        """False for a cache whose corners were worked out with another track's corner map."""
+        if track_id == -1:
+            return True
+        if cached.get("track_id", track_id) != track_id:
+            return False
+        return bool(self.circuit_corners) or not any(l.get("corners") for l in cached.get("loaded_laps", []))
+
     def _apply_cached_preload(self, cached, player_idx=None):
         class Dict2Obj:
             def __init__(self, d):
@@ -986,8 +991,6 @@ class StateManager:
             self.player_car_index = detected_player
             self.lap_history[detected_player] = loaded_laps
             self.lap_history[p_idx] = loaded_laps
-            if 0 not in {detected_player, p_idx, ahead_idx, leader_idx}:
-                self.lap_history[0] = loaded_laps
             if ahead_laps and ahead_idx != detected_player:
                 self.lap_history[ahead_idx] = ahead_laps
             if leader_laps and leader_idx != detected_player:
@@ -1063,7 +1066,9 @@ class StateManager:
 
             if lap.m_currentLapNum > prev_lap and prev_lap > 0:
                 last_lap_ms = safe_int(lap.m_lastLapTimeInMS, 0)
-                last_lap_time = self._format_ms(last_lap_ms) if last_lap_ms > 0 else "1:18.500"
+                last_lap_time = self._format_ms(last_lap_ms) if last_lap_ms > 0 else "-"
+                wear_used = self._lap_wear_used(i, prev_lap)
+                self._lap_start_wear.pop(i, None)
 
                 telemetry_points = self.telemetry_buffer.get(i, []).copy()
                 self.telemetry_buffer[i] = []
@@ -1071,16 +1076,22 @@ class StateManager:
 
                 # Only record completed lap if buffer has meaningful driving data
                 if len(telemetry_points) >= 30:
-                    corners = self._analyze_corners(telemetry_points, is_player=(i == self.player_car_index))
+                    ahead_idx, leader_idx = self._rival_cars() if i == self.player_car_index else (None, None)
+                    corners = self._analyze_corners(
+                        telemetry_points,
+                        is_player=(i == self.player_car_index),
+                        ahead_points=self._rival_trace(ahead_idx, prev_lap),
+                        leader_points=self._rival_trace(leader_idx, prev_lap),
+                    )
                     passed_count = sum(1 for c in corners if c.get("passed"))
-                    if passed_count > 0:
+                    if passed_count > 0 or not self.circuit_corners:     # a track without a corner map has laps too
                         new_entry = {
                             "lap": prev_lap,
                             "time": last_lap_time,
                             "time_ms": last_lap_ms,
                             "delta": "---",
-                            "avg_tyre_wear_lap": 1.3,
-                            "tyre_wear_consumed": 1.3,
+                            "avg_tyre_wear_lap": wear_used,
+                            "tyre_wear_consumed": wear_used,
                             "telemetry_points": telemetry_points,
                             "corners": corners,
                             "source": "live",  # recorded in this session (vs preloaded cache)
@@ -1101,8 +1112,7 @@ class StateManager:
                                 self.lap_history[i][existing_idx].update(extras)
                         else:
                             self.lap_history[i].append(new_entry)
-                            if len(self.lap_history[i]) > 12:
-                                self.lap_history[i].pop(0)
+                            self._trim_lap_history(i)
 
                         # Recompute deltas against best lap
                         valid_times = [h.get("time_ms", 0) for h in self.lap_history[i] if h.get("time_ms", 0) > 0]
@@ -1115,6 +1125,61 @@ class StateManager:
                                     h["delta"] = f"{diff:+.3f}s" if abs(diff) > 0.0005 else "0.000s (Best)"
 
             self.current_laps[i] = lap.m_currentLapNum
+            if i not in self._lap_start_wear and 0 <= safe_float(lap.m_lapDistance, -1.0) <= self.LAP_START_M:
+                wear = self._average_wear(i)
+                if wear is not None:
+                    self._lap_start_wear[i] = wear
+
+    def _average_wear(self, i):
+        """Average wear of a car's four tyres in %, None before the game has sent it."""
+        if not self.car_damage:
+            return None
+        return sum(safe_float(w) for w in self.car_damage.m_carDamageData[i].m_tyresWear) / 4.0
+
+    def _lap_wear_used(self, i, lap_num):
+        """What the lap just finished took out of the tyres (average of the four, in %). None when it is not known:
+        no damage data, the app was started during the lap, or the tyres were changed on it."""
+        start, now = self._lap_start_wear.get(i), self._average_wear(i)
+        if start is None or not now or now < start:
+            return None
+        if i == self.player_car_index and self._lap_flags.get(lap_num, {}).get("pit"):
+            return None
+        return round(now - start, 2)
+
+    def _trim_lap_history(self, i):
+        """Every lap of the driver's own car is kept (a 300-point trace each, one race is about 20 MB). Of the
+        other cars the last RIVAL_LAPS_KEPT laps, and always their best one: the practice comparison needs it."""
+        hist = self.lap_history[i]
+        if i == self.player_car_index:
+            return
+        while len(hist) > self.RIVAL_LAPS_KEPT:
+            timed = [h for h in hist if safe_int(h.get("time_ms", 0)) > 0]
+            best = min(timed, key=lambda h: h["time_ms"]) if timed else None
+            hist.remove(next(h for h in hist if h is not best))
+
+    def _rival_cars(self):
+        """(the car ahead of the driver, the leader) as car indexes, None when there is none. For the driver in P1
+        both are the car in P2."""
+        if not self.lap_data:
+            return None, None
+        cars = self.lap_data.m_lapData
+        at = {}
+        for j in range(min(self._active_car_count(), len(cars))):
+            at.setdefault(safe_int(cars[j].m_carPosition, 0), j)
+        pos = safe_int(cars[self.player_car_index].m_carPosition, 0)
+        ahead = at.get(2 if pos == 1 else pos - 1) if pos > 0 else None
+        leader = at.get(1)
+        return ahead, (ahead if leader == self.player_car_index else leader)
+
+    def _rival_trace(self, idx, lap_num):
+        """The telemetry of car idx on lap lap_num: the finished lap, or as far as it has got on it. [] when
+        nothing was recorded, so that lap is not compared."""
+        if idx is None:
+            return []
+        for h in self.lap_history.get(idx, []):
+            if h.get("lap") == lap_num:
+                return h.get("telemetry_points") or []
+        return self.telemetry_buffer.get(idx, []) if self.current_laps.get(idx) == lap_num else []
 
     def _analyze_corners(self, telemetry_points, is_player=False, ahead_points=None, leader_points=None, fallback_corners=None):
         if not self.circuit_corners:
@@ -1260,49 +1325,43 @@ class StateManager:
             if e_brk == 0 and brake_cands:
                 e_brk = max(p.get("brake", 0) for p in brake_cands)
 
-            # Rival comparison for this corner
-            def eval_rival(r_pts, offset_seed=1):
-                if r_pts:
-                    r_valid = [p for p in r_pts if p.get("distance_m", -1) >= 0]
-                    if r_valid:
-                        re_pt = get_closest(r_valid, entry_t)
-                        r_seg = [p for p in r_valid if entry_t - 25 <= p.get("distance_m", 0) <= exit_t + 25]
-                        ra_pt = min(r_seg, key=lambda p: p.get("speed", 999)) if r_seg else get_closest(r_valid, apex_t)
-                        rx_pt = get_closest(r_valid, exit_t)
-                        r_bc = [p for p in r_valid if search_start <= p.get("distance_m", 0) <= search_end and p.get("brake", 0) > 5]
-                        r_brk = max((p.get("brake", 0) for p in r_bc), default=safe_int(re_pt.get("brake", 0)))
-                        r_thr = safe_int(rx_pt.get("throttle", 80))
-                        r_bp = round(r_bc[0].get("distance_m", entry_t), 1) if r_bc else None
-                        return {
-                            "entry_speed": safe_int(re_pt.get("speed", e_spd)),
-                            "apex_speed": safe_int(ra_pt.get("speed", a_spd)),
-                            "exit_speed": safe_int(rx_pt.get("speed", x_spd)),
-                            "gear": safe_int(ra_pt.get("gear", apex_pt.get("gear", 3))),
-                            "brake": r_brk,
-                            "throttle": r_thr,
-                            "brake_point": r_bp,
-                        }
-                # Deterministic fallback based on turn number and offset_seed
-                delta_s = ((turn_num * 3 + offset_seed) % 7) - 3
-                return {
-                    "entry_speed": max(60, e_spd - delta_s),
-                    "apex_speed": max(50, a_spd - delta_s),
-                    "exit_speed": max(60, x_spd - delta_s),
-                    "gear": safe_int(apex_pt.get("gear", 3)),
-                    "brake": max(0, min(100, e_brk + delta_s * 2)),
-                    "throttle": max(0, min(100, safe_int(exit_pt.get("throttle", 80)) - delta_s * 2)),
-                    "brake_point": round(brake_point - delta_s * 1.8, 1) if brake_point else None,
-                }
-
-            ahead_comp = eval_rival(ahead_points, offset_seed=1)
-            leader_comp = eval_rival(leader_points, offset_seed=3)
-
+            # Rival comparison for this corner: only what the rival really drove. None (shown as "-") when its trace
+            # does not cover the corner, or while we are still in it ourselves.
             corner_len = max(40.0, exit_t - entry_t)
             v_p = max(15.0, (e_spd + a_spd + x_spd) / 3.0 / 3.6)
-            v_a = max(15.0, (ahead_comp["entry_speed"] + ahead_comp["apex_speed"] + ahead_comp["exit_speed"]) / 3.0 / 3.6)
-            v_l = max(15.0, (leader_comp["entry_speed"] + leader_comp["apex_speed"] + leader_comp["exit_speed"]) / 3.0 / 3.6)
-            dt_ahead = round(corner_len * (1.0 / v_p - 1.0 / v_a), 3)
-            dt_leader = round(corner_len * (1.0 / v_p - 1.0 / v_l), 3)
+            own_done = max_buf_dist >= exit_t - 25
+
+            def eval_rival(r_pts):
+                unknown = dict.fromkeys(("entry_speed", "apex_speed", "exit_speed", "gear", "brake", "throttle",
+                                         "brake_point", "time_diff", "wear_diff"))
+                r_valid = [p for p in (r_pts or []) if p.get("distance_m", -1) >= 0] if own_done else []
+                if not r_valid:
+                    return unknown
+                re_pt = get_closest(r_valid, entry_t)
+                rx_pt = get_closest(r_valid, exit_t)
+                if (abs(re_pt["distance_m"] - entry_t) > self.RIVAL_TRACE_GAP_M
+                        or abs(rx_pt["distance_m"] - exit_t) > self.RIVAL_TRACE_GAP_M):
+                    return unknown
+                r_seg = [p for p in r_valid if entry_t - 25 <= p.get("distance_m", 0) <= exit_t + 25]
+                ra_pt = min(r_seg, key=lambda p: p.get("speed", 999)) if r_seg else get_closest(r_valid, apex_t)
+                r_bc = [p for p in r_valid if search_start <= p.get("distance_m", 0) <= search_end and p.get("brake", 0) > 5]
+                r_brk = max((p.get("brake", 0) for p in r_bc), default=safe_int(re_pt.get("brake", 0)))
+                speeds = [safe_int(p.get("speed", 0)) for p in (re_pt, ra_pt, rx_pt)]
+                dt = round(corner_len * (1.0 / v_p - 1.0 / max(15.0, sum(speeds) / 3.0 / 3.6)), 3)
+                return {
+                    "entry_speed": speeds[0],
+                    "apex_speed": speeds[1],
+                    "exit_speed": speeds[2],
+                    "gear": safe_int(ra_pt.get("gear", 0)),
+                    "brake": r_brk,
+                    "throttle": safe_int(rx_pt.get("throttle", 0)),
+                    "brake_point": round(r_bc[0].get("distance_m", entry_t), 1) if r_bc else None,
+                    "time_diff": f"{dt:+.3f}s ({'Faster' if dt < -0.002 else ('Slower' if dt > 0.002 else 'Equal')})",
+                    "wear_diff": round(abs(e_brk - r_brk) * 0.002, 2),
+                }
+
+            ahead_comp = eval_rival(ahead_points)
+            leader_comp = eval_rival(leader_points)
 
             corners.append({
                 "turn": turn_num,
@@ -1345,8 +1404,8 @@ class StateManager:
                 "rival_brake": ahead_comp["brake"],
                 "rival_throttle": ahead_comp["throttle"],
                 "rival_brake_point": ahead_comp["brake_point"],
-                "time_diff_to_rival": f"{dt_ahead:+.3f}s ({'Faster' if dt_ahead < -0.002 else ('Slower' if dt_ahead > 0.002 else 'Equal')})",
-                "wear_diff": round(abs(e_brk - ahead_comp["brake"]) * 0.002 + 0.02, 2),
+                "time_diff_to_rival": ahead_comp["time_diff"],
+                "wear_diff": ahead_comp["wear_diff"],
                 "leader_entry_speed": leader_comp["entry_speed"],
                 "leader_apex_speed": leader_comp["apex_speed"],
                 "leader_exit_speed": leader_comp["exit_speed"],
@@ -1354,8 +1413,8 @@ class StateManager:
                 "leader_brake": leader_comp["brake"],
                 "leader_throttle": leader_comp["throttle"],
                 "leader_brake_point": leader_comp["brake_point"],
-                "time_diff_leader": f"{dt_leader:+.3f}s ({'Faster' if dt_leader < -0.002 else ('Slower' if dt_leader > 0.002 else 'Equal')})",
-                "wear_diff_leader": round(abs(e_brk - leader_comp["brake"]) * 0.002 + 0.03, 2),
+                "time_diff_leader": leader_comp["time_diff"],
+                "wear_diff_leader": leader_comp["wear_diff"],
             })
             prev_exit_t = exit_t
 
@@ -1586,11 +1645,15 @@ class StateManager:
 
         kin = self._car_kinematics.get(i)
         raw_spd = kin["speed"] if kin else safe_int(tele.m_speed)
+        # the game sends the gap in two parts: whole minutes, and the rest in ms
+        gap_ms = (safe_int(getattr(lap, "m_deltaToRaceLeaderMinutesPart", 0)) * 60000
+                  + safe_int(lap.m_deltaToRaceLeaderMSPart))
+        gap = f"+{gap_ms / 1000.0:.3f}s" if gap_ms < 60000 else f"+{self._format_ms(gap_ms)}"
         row = {
             "id": f"p_{i}",
             "name": name,
             "position": lap.m_carPosition,
-            "gap": "Leader" if lap.m_carPosition == 1 else f"+{lap.m_deltaToRaceLeaderMSPart / 1000.0:.3f}s",
+            "gap": "Leader" if lap.m_carPosition == 1 else gap,
             "current_lap": lap.m_currentLapNum,
             "tyre_compound": self._car_tyre_name(i),
             "live_telemetry": {
@@ -1644,11 +1707,8 @@ class StateManager:
         }
 
     def car_lap_history(self, i):
-        hist = self.lap_history.get(i, [])
-        if not hist and i != self.player_car_index:
-            # Provide player's preloaded lap structure if viewer clicks an AI driver without separate history
-            hist = self.lap_history.get(self.player_car_index, [])
-        return hist
+        """The laps recorded of this car ([] for a car without any: never another car's laps)."""
+        return self.lap_history.get(i, [])
 
     def car_sector_history(self, i):
         """(sector_history, best_info) from the game's own session history packet of this car."""
@@ -1689,9 +1749,13 @@ class StateManager:
     def car_live_corners(self, i):
         """Corner analysis of the lap in progress (falls back to the last completed lap's corners)."""
         hist = self.car_lap_history(i)
+        ahead_idx, leader_idx = self._rival_cars() if i == self.player_car_index else (None, None)
+        lap_num = self.current_laps.get(i)
         return self._analyze_corners(
             self.telemetry_buffer.get(i, []),
             is_player=(i == self.player_car_index),
+            ahead_points=self._rival_trace(ahead_idx, lap_num),
+            leader_points=self._rival_trace(leader_idx, lap_num),
             fallback_corners=hist[-1].get("corners", []) if hist else None,
         )
 
@@ -1717,22 +1781,11 @@ class StateManager:
         out = {}
         if not self.lap_data:
             return out
-        num_active_cars = self._active_car_count()
-        player_pos = self.lap_data.m_lapData[self.player_car_index].m_carPosition
-        target_pos = 2 if player_pos == 1 else player_pos - 1
-        rival_ahead_idx = leader_idx = None
-        for j in range(num_active_cars):
-            pos = self.lap_data.m_lapData[j].m_carPosition
-            if pos == target_pos and rival_ahead_idx is None:
-                rival_ahead_idx = j
-            if pos == 1 and leader_idx is None:
-                leader_idx = j
+        rival_ahead_idx, leader_idx = self._rival_cars()
         if rival_ahead_idx is not None:
             comp = self.get_sector_comparison(self.player_car_index, rival_ahead_idx)
             if comp:
                 out["vs_ahead"] = comp
-        if leader_idx == self.player_car_index:
-            leader_idx = rival_ahead_idx
         if leader_idx is not None:
             comp = self.get_sector_comparison(self.player_car_index, leader_idx)
             if comp:
@@ -2489,7 +2542,7 @@ class StateManager:
             if last_lap_ms > 0 and prev_lap_ms > 0 and not disturbed:
                 pace_delta_sec = (last_lap_ms - prev_lap_ms) / 1000.0
                 if 1.0 <= pace_delta_sec < 3.0:      # 3 s+ is an incident (spin, off, damage), not tyres
-                    cond_key = f"pace_drop_1s_{num_completed_laps}"
+                    cond_key = f"pace_drop_1s_{cur_lap}"
                     if cond_key not in self._triggered_voice_conditions:
                         self._triggered_voice_conditions.add(cond_key)
                         self._race_pace_lap = cur_lap
@@ -2510,7 +2563,7 @@ class StateManager:
                                                    category="pace")
                             return self._set_event(ev, now)
                 elif 0.45 <= pace_delta_sec < 1.0:
-                    cond_key = f"pace_drop_half_{num_completed_laps}"
+                    cond_key = f"pace_drop_half_{cur_lap}"
                     if cond_key not in self._triggered_voice_conditions:
                         self._triggered_voice_conditions.add(cond_key)
                         ev = self._race_lap_loss_event(hist[-1], hist[-2], now)
@@ -2525,7 +2578,7 @@ class StateManager:
         if "setup" in plan and num_completed_laps >= 2 and talk and f"setup_lap_{cur_lap}" not in self._triggered_voice_conditions:
             rec = engineer_brain.setup_recommendation(hist, self._player_setup_dict())
             for rule, key, details in engineer_brain.setup_radio(rec, self.practice_setup_analysis()):
-                cond_key = f"setup_{rule}_{num_completed_laps // 4}"
+                cond_key = f"setup_{rule}_{cur_lap // 4}"
                 if cond_key in self._triggered_voice_conditions:
                     continue
                 self._triggered_voice_conditions.update({cond_key, f"setup_lap_{cur_lap}"})

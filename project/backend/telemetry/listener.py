@@ -2,6 +2,7 @@ import socket
 import asyncio
 import collections
 import logging
+import sys
 import threading
 
 logger = logging.getLogger(__name__)
@@ -24,13 +25,21 @@ class F1UDPListener:
 
     def start(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # One program per port. With SO_REUSEADDR two telemetry tools could both open 20777 without an error, and
+        # only one of them would get the game's packets. Without it the second one fails, and the app can say so.
+        if sys.platform == "win32":
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         try:
             # 4 MB receive buffer to prevent packet drops during 60Hz multi-packet bursts
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
         except Exception as e:
             logger.warning(f"Could not set SO_RCVBUF to 4MB: {e}")
-        self.sock.bind((self.host, self.port))
+        try:
+            self.sock.bind((self.host, self.port))
+        except OSError:
+            self.sock.close()
+            self.sock = None
+            raise
         self.sock.settimeout(0.5)
         self.is_listening = True
         self._thread = threading.Thread(target=self._receive, name="f1-udp-rx", daemon=True)

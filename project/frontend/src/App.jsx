@@ -8,7 +8,10 @@ import LapSummary from './LapSummary';
 import LapCompare from './LapCompare';
 import LiveDelta from './LiveDelta';
 import StintForecast from './StintForecast';
+import GameNotice, { gameNotice } from './GameNotice';
 import { createStreamStore } from './streamStore';
+import { loadSetup, saveSetup } from './setupStore';
+import { API, WS_API } from './api';
 
 const i18n = {
   en: {
@@ -467,7 +470,7 @@ function EngineerAskBox({ language, onAnswer }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    fetch('http://localhost:8080/api/qa/presets')
+    fetch(`${API}/api/qa/presets`)
       .then((r) => r.json())
       .then((d) => setPresets(d.presets || []))
       .catch(() => {});
@@ -479,7 +482,7 @@ function EngineerAskBox({ language, onAnswer }) {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('http://localhost:8080/api/ask', {
+      const res = await fetch(`${API}/api/ask`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: q }),
@@ -695,7 +698,7 @@ function RadioTestConsole({
 // Team-radio chime played in front of every engineer line (backend/data/voice/f1_radio.mp3, served at /voice).
 // Decoded once; its leading/trailing silence is trimmed so the voice follows right after the chime.
 // It plays as recorded (not through the radio filter). If the file is missing, lines play without it.
-const RADIO_INTRO_URL = 'http://localhost:8080/voice/f1_radio.mp3';
+const RADIO_INTRO_URL = `${API}/voice/f1_radio.mp3`;
 const RADIO_INTRO_GAP_S = 0.08;   // pause between the chime and the voice
 let radioIntroPromise = null;
 const loadRadioIntro = (ctx) => {
@@ -766,7 +769,7 @@ const bufferToWavUrl = (buf) => {
 // TV overlay team radio card: each engineer line is reported to the backend as it starts (after the chime:
 // delay_ms, then the voice for duration_ms) and as it ends; the backend passes it on to the overlay.
 const overlayRadio = (body) =>
-  fetch('http://localhost:8080/api/overlay/radio', {
+  fetch(`${API}/api/overlay/radio`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -871,6 +874,12 @@ function useVoicePlayer() {
     setIsPlayingVoice(false);
   };
 
+  // the radio is switched off: the line on air ends and the calls waiting behind it are dropped
+  const silenceRadio = () => {
+    queueRef.current = [];
+    stopVoiceClip();
+  };
+
   const playVoiceClip = async (clip) => {
     if (!clip) return;
     stopVoiceClip();
@@ -910,7 +919,7 @@ function useVoicePlayer() {
       try {
         const decodedBuffers = [];
         for (const segUrl of clip.segments) {
-          const fullUrl = segUrl.startsWith('http') ? segUrl : `http://localhost:8080${segUrl}`;
+          const fullUrl = segUrl.startsWith('http') ? segUrl : `${API}${segUrl}`;
           try {
             const res = await fetch(fullUrl);
             if (res.ok) {
@@ -941,7 +950,7 @@ function useVoicePlayer() {
 
     // Standard audio clip playback (resolve url or filename)
     const rawPath = clip.url || (clip.filename ? `/voice/clips/${clip.filename}` : null) || clip.fallback_url || '/voice/clips/radio_check.mp3';
-    const audioUrl = rawPath.startsWith('http') ? rawPath : `http://localhost:8080${rawPath}`;
+    const audioUrl = rawPath.startsWith('http') ? rawPath : `${API}${rawPath}`;
 
     // Prefer Web Audio API with realistic F1 team radio bandpass filter
     if (ctx) {
@@ -1011,6 +1020,7 @@ function useVoicePlayer() {
     setActiveVoiceTranscript,
     playVoiceClip,
     stopVoiceClip,
+    silenceRadio,
     radioCall,
   };
 }
@@ -1027,7 +1037,7 @@ const TV_TEXT = {
     ready: ['📺 TV READY', 'ON: overlay running, no game data right now. Click to turn off.'],
     live: ['📺 TV ON', 'ON: showing live game data. Ctrl+Alt+H show/hide, Ctrl+Alt+E edit layout. Click to turn off.'],
     error: ['📺 TV ERROR', 'TV overlay error'],
-    offline: ['Server offline', 'No answer from the app server (port 8080). Reconnecting.'],
+    offline: ['Server offline', 'No answer from the app server. Reconnecting.'],
   },
   ko: {
     off: ['📺 TV OFF', 'TV 오버레이가 꺼져 있어요. 누르면 켜집니다.'],
@@ -1038,7 +1048,7 @@ const TV_TEXT = {
     ready: ['📺 TV 대기', 'ON: 오버레이는 켜져 있고 지금은 게임 데이터가 없어요. 누르면 꺼집니다.'],
     live: ['📺 TV ON', 'ON: 실시간 게임 데이터를 표시 중이에요. Ctrl+Alt+H 표시/숨김, Ctrl+Alt+E 배치 편집. 누르면 꺼집니다.'],
     error: ['📺 TV 오류', 'TV 오버레이 오류'],
-    offline: ['서버 연결 끊김', '앱 서버(포트 8080)가 응답하지 않아요. 다시 연결하는 중이에요.'],
+    offline: ['서버 연결 끊김', '앱 서버가 응답하지 않아요. 다시 연결하는 중이에요.'],
   },
 };
 const TV_DOT = { live: 'var(--color-semantic-up)', error: 'var(--color-semantic-down)', offline: 'var(--color-semantic-down)' };
@@ -1046,7 +1056,7 @@ const TV_DOT = { live: 'var(--color-semantic-up)', error: 'var(--color-semantic-
 function useTvOverlay() {
   const [st, setSt] = useState(null);
   const call = (path, method = 'GET', body) =>
-    fetch(`http://localhost:8080/api/overlay/${path}`, {
+    fetch(`${API}/api/overlay/${path}`, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
@@ -1107,7 +1117,7 @@ function Dashboard({ settings, setSettings, onExit }) {
 
   // Load clips from manifest.json API on mount
   useEffect(() => {
-    fetch('http://localhost:8080/api/voice/clips')
+    fetch(`${API}/api/voice/clips`)
       .then((res) => res.json())
       .then((resData) => {
         if (resData.clips && resData.clips.length > 0) {
@@ -1124,8 +1134,25 @@ function Dashboard({ settings, setSettings, onExit }) {
     setActiveVoiceTranscript,
     playVoiceClip,
     stopVoiceClip,
+    silenceRadio,
     radioCall,
   } = useVoicePlayer();
+
+  // The socket's message handler is made once per connection, so it would keep the switch positions of that
+  // moment. It reads them through these refs instead: a switch used during a session works at once.
+  const ttsRef = useRef(settings.tts);
+  const autoRadioRef = useRef(autoRadioEnabled);
+  ttsRef.current = settings.tts;
+  autoRadioRef.current = autoRadioEnabled;
+  const toggleTts = () => {
+    if (settings.tts) silenceRadio();
+    saveSetup({ tts: !settings.tts });
+    setSettings({ ...settings, tts: !settings.tts });
+  };
+  const toggleAutoRadio = () => {
+    if (autoRadioEnabled) silenceRadio();
+    setAutoRadioEnabled(!autoRadioEnabled);
+  };
 
   // ---- TV overlay switch (state lives in the backend; see useTvOverlay)
   const tv = useTvOverlay();
@@ -1134,6 +1161,8 @@ function Dashboard({ settings, setSettings, onExit }) {
 
   // (no radio check on page load: the backend sends one when game data for a session starts arriving)
   const [connected, setConnected] = useState(false);
+  // LIVE: is the game sending now, and if not, why (main.game_status). null until the first message, and in a replay
+  const [game, setGame] = useState(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState(null);
   const [selectedLapId, setSelectedLapId] = useState(null);
   // one topic on screen at a time (DASH_TABS): live / laps / track / car
@@ -1178,7 +1207,7 @@ function Dashboard({ settings, setSettings, onExit }) {
   }, [focusId, connected]);
 
   useEffect(() => {
-    let wsUrl = `ws://localhost:8080/ws?port=${settings.port}&rate=${settings.updateRate}&units=${settings.units}&replay=${settings.useRawReplay}`;
+    let wsUrl = `${WS_API}/ws?port=${settings.port}&rate=${settings.updateRate}&units=${settings.units}&replay=${settings.useRawReplay}`;
     if (settings.useRawReplay) {
       wsUrl += `&circuit=${encodeURIComponent(settings.replayCircuit || '')}&lap=${encodeURIComponent(settings.replayLap || 'all')}&speed=${settings.replaySpeed || 2.0}&loop=true`;
       if (settings.replaySession) wsUrl += `&session=${encodeURIComponent(settings.replaySession)}`;
@@ -1210,6 +1239,8 @@ function Dashboard({ settings, setSettings, onExit }) {
     ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data);
+        const now = message.game || null;
+        setGame((was) => (was && now && was.live === now.live && was.format === now.format && was.udp_error === now.udp_error ? was : now));
         if (message.status === 'waiting_for_data') {
           return;
         }
@@ -1225,11 +1256,16 @@ function Dashboard({ settings, setSettings, onExit }) {
         }
 
         // Auto Radio Briefing integration
-        if (parsedData.voice_event && settings.tts) {
+        if (parsedData.voice_event) {
           const ev = parsedData.voice_event;
           if (ev.event_id && ev.event_id !== lastTriggeredVoiceIdRef.current) {
+            // the backend repeats its last call until the next one: a page opened in between must not say
+            // an old "box this lap" again, nor one that came while the radio was off
+            const old = lastTriggeredVoiceIdRef.current === null && Date.now() / 1000 - ev.timestamp > RADIO_QUEUE_TTL_MS / 1000;
             lastTriggeredVoiceIdRef.current = ev.event_id;
-            if (autoRadioEnabled) {
+            if (old || !ttsRef.current) {
+              // not played
+            } else if (autoRadioRef.current) {
               radioCall(ev);
             } else {
               setActiveVoiceTranscript({
@@ -1303,6 +1339,7 @@ function Dashboard({ settings, setSettings, onExit }) {
   const history = historyRef.current;
 
   if (!data) {
+    const why = settings.useRawReplay ? null : gameNotice(game, settings.port, dashLang, true);
     return (
       <div
         style={{
@@ -1323,7 +1360,7 @@ function Dashboard({ settings, setSettings, onExit }) {
           {t.waitTitle}
         </h2>
         <p style={{ color: 'var(--color-body)', fontSize: '14px', margin: 0, maxWidth: '560px', textAlign: 'center' }}>
-          {settings.useRawReplay ? t.waitReplayHint : t.waitLiveHint.replace('{port}', settings.port)}
+          {settings.useRawReplay ? t.waitReplayHint : why ? why.join(' ') : t.waitLiveHint.replace('{port}', settings.port)}
         </p>
         <div style={{ display: 'flex', gap: '8px' }}>
           {settings.useRawReplay && (
@@ -1363,7 +1400,7 @@ function Dashboard({ settings, setSettings, onExit }) {
     live_corners = [],
   } = selectedPlayer;
 
-  const isLiveLapSelected = selectedLapId === 'live';
+  const isLiveLapSelected = selectedLapId === 'live' || lap_history.length === 0;   // lap 1: no finished lap to show yet
   const selectedLap =
     !isLiveLapSelected && lap_history.length > 0
       ? lap_history.find((l) => String(l.lap) === String(selectedLapId)) ||
@@ -1513,6 +1550,7 @@ function Dashboard({ settings, setSettings, onExit }) {
     selectedMapPoint !== null && activeCorners[selectedMapPoint]
       ? activeCorners[selectedMapPoint]
       : activeCorners[0] || null;
+  const cornerRival = comparisonMode === 'ahead' ? 'rival' : 'leader';   // whose numbers stand next to ours
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: 'var(--color-canvas)' }}>
@@ -1559,7 +1597,7 @@ function Dashboard({ settings, setSettings, onExit }) {
               </button>
             )}
             <button
-              onClick={() => setSettings({ ...settings, tts: !settings.tts })}
+              onClick={toggleTts}
               className={`btn-secondary-light ${settings.tts ? 'active' : ''}`}
             >
               {L('무전', 'Radio')} {settings.tts ? 'ON' : 'OFF'}
@@ -1569,10 +1607,12 @@ function Dashboard({ settings, setSettings, onExit }) {
               className="badge-pill"
               style={{
                 backgroundColor: 'var(--color-surface-strong)',
-                color: connected ? 'var(--color-semantic-up)' : 'var(--color-semantic-down)',
+                color: !connected ? 'var(--color-semantic-down)' : game && !game.live ? 'var(--color-muted)' : 'var(--color-semantic-up)',
               }}
             >
-              ● {connected ? (settings.useRawReplay ? L('리플레이', 'REPLAY') : 'LIVE') : L('연결 끊김', 'OFFLINE')}
+              ● {!connected ? L('연결 끊김', 'OFFLINE')
+                : settings.useRawReplay ? L('리플레이', 'REPLAY')
+                : game && !game.live ? L('게임 대기 중', 'WAITING FOR GAME') : 'LIVE'}
             </div>
             <button
               onClick={() => {
@@ -1658,6 +1698,8 @@ function Dashboard({ settings, setSettings, onExit }) {
             </div>
         </div>
       </nav>
+
+      {connected && !settings.useRawReplay && <GameNotice game={game} port={settings.port} language={dashLang} />}
 
       {/* Band 1: Full-Bleed Dark Editorial Hero (hero-band-dark + product-ui-card-dark) */}
       {view === 'live' && (
@@ -2012,7 +2054,7 @@ function Dashboard({ settings, setSettings, onExit }) {
 
                     {/* Auto Radio Briefing Toggle */}
                     <button
-                      onClick={() => setAutoRadioEnabled(!autoRadioEnabled)}
+                      onClick={toggleAutoRadio}
                       className={`btn-secondary-light ${autoRadioEnabled ? 'active' : ''}`}
                       style={{ padding: '3px 10px', fontSize: '11px', borderRadius: 'var(--rounded-pill)' }}
                       title="Automatically voice contextual radio updates during race"
@@ -2276,7 +2318,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                     <span className="badge-pill" style={{ backgroundColor: 'var(--color-canvas)', border: '1px solid var(--color-hairline)' }}>
                       {L('타이어 마모', 'Tyre wear')}{' '}
                       <span className="text-down">
-                        {selectedLap.avg_tyre_wear_lap || selectedLap.tyre_wear_consumed || 1.25}%
+                        {selectedLap.tyre_wear_consumed != null ? `${selectedLap.tyre_wear_consumed}%` : '-'}
                       </span>
                     </span>
                     {selectedLap.sector1 && selectedLap.sector1 !== '-' && (
@@ -2294,23 +2336,23 @@ function Dashboard({ settings, setSettings, onExit }) {
                         const compBrake =
                           comparisonMode === 'ahead'
                             ? c.rival_brake
-                            : c.leader_brake ?? c.rival_brake;
+                            : c.leader_brake;
                         const compThrottle =
                           comparisonMode === 'ahead'
                             ? c.rival_throttle
-                            : c.leader_throttle ?? c.rival_throttle;
+                            : c.leader_throttle;
                         const compApexSpeed =
                           comparisonMode === 'ahead'
                             ? c.rival_apex_speed
-                            : c.leader_apex_speed ?? c.rival_apex_speed;
+                            : c.leader_apex_speed;
                         const compBrakePt =
                           comparisonMode === 'ahead'
                             ? c.rival_brake_point
-                            : c.leader_brake_point ?? c.rival_brake_point;
+                            : c.leader_brake_point;
                         const compTimeDiff =
                           comparisonMode === 'ahead'
                             ? c.time_diff_to_rival
-                            : c.time_diff_leader || c.time_diff_to_rival;
+                            : c.time_diff_leader;
                         const compLabelEng = comparisonMode === 'ahead' ? 'Ahead' : 'Leader';
                         const isFaster = String(compTimeDiff || '').includes('Faster');
                         const isCornerSelected = selectedMapPoint === idx;
@@ -2454,7 +2496,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                                   overflow: 'hidden',
                                 }}
                               >
-                                {compBrake !== undefined && (
+                                {compBrake != null && (
                                   <div
                                     style={{
                                       position: 'absolute',
@@ -2495,7 +2537,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                                   overflow: 'hidden',
                                 }}
                               >
-                                {compThrottle !== undefined && (
+                                {compThrottle != null && (
                                   <div
                                     style={{
                                       position: 'absolute',
@@ -2849,7 +2891,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                         const compTimeDiff =
                           comparisonMode === 'ahead'
                             ? c.time_diff_to_rival
-                            : c.time_diff_leader || c.time_diff_to_rival;
+                            : c.time_diff_leader;
                         const isFaster = String(compTimeDiff || '').includes('Faster');
                         const isRowSelected = selectedMapPoint === i;
 
@@ -2921,7 +2963,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                               {fmtBrakePt(c.brake_point)}
                             </td>
                             <td className="mono-num">{fmtG(c.max_g_lat)}</td>
-                            <td className={isFaster ? 'text-up' : 'text-down'} style={{ fontSize: '12px' }}>
+                            <td className={!compTimeDiff ? 'mono-num' : isFaster ? 'text-up' : 'text-down'} style={{ fontSize: '12px' }}>
                               {compTimeDiff ? String(compTimeDiff).split(' ')[0] : '-'}
                             </td>
                           </tr>
@@ -2970,7 +3012,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600 }}>
                           {fmtSpeedVal(selectedCornerDetail.entry_speed)} {speedUnit}{' '}
                           <span style={{ fontSize: '12px', color: 'var(--color-body)' }}>
-                            (vs {fmtSpeedVal(selectedCornerDetail.rival_entry_speed)} {speedUnit})
+                            (vs {fmtSpeedVal(selectedCornerDetail[`${cornerRival}_entry_speed`])} {speedUnit})
                           </span>
                         </div>
                       </div>
@@ -2981,7 +3023,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600, color: 'var(--color-primary)' }}>
                           {fmtSpeedVal(selectedCornerDetail.apex_speed)} {speedUnit}{' '}
                           <span style={{ fontSize: '12px', color: 'var(--color-body)' }}>
-                            (vs {fmtSpeedVal(selectedCornerDetail.rival_apex_speed)} {speedUnit})
+                            (vs {fmtSpeedVal(selectedCornerDetail[`${cornerRival}_apex_speed`])} {speedUnit})
                           </span>
                         </div>
                       </div>
@@ -2992,7 +3034,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                         <div className="mono-num" style={{ fontSize: '18px', fontWeight: 600 }}>
                           {fmtSpeedVal(selectedCornerDetail.exit_speed)} {speedUnit}{' '}
                           <span style={{ fontSize: '12px', color: 'var(--color-body)' }}>
-                            (vs {fmtSpeedVal(selectedCornerDetail.rival_exit_speed)} {speedUnit})
+                            (vs {fmtSpeedVal(selectedCornerDetail[`${cornerRival}_exit_speed`])} {speedUnit})
                           </span>
                         </div>
                       </div>
@@ -3010,7 +3052,7 @@ function Dashboard({ settings, setSettings, onExit }) {
               </>
             ) : (
               <div style={{ color: 'var(--color-muted)', padding: '24px', textAlign: 'center' }}>
-                No circuit corner data configured for this track.
+                {L('이 트랙은 코너 맵이 없어서 코너별 분석을 보여 줄 수 없어요.', 'This track has no corner map, so there is no corner-by-corner analysis.')}
               </div>
             )}
           </div>
@@ -3541,34 +3583,38 @@ const SETUP_TEXT = {
 
 function SetupPage({ onStart }) {
   const [page, setPage] = useState('setup');   // 'setup' | 'qa' (QA tab: TV overlay check)
-  const [port, setPort] = useState(20777);
+  const [saved] = useState(loadSetup);          // the choices of the last time
+  const [port, setPort] = useState(saved.port);
   const [cornerMapOpen, setCornerMapOpen] = useState(false);
-  const [tts, setTts] = useState(true);
+  const [tts, setTts] = useState(saved.tts);
   const tv = useTvOverlay();
-  const [units, setUnits] = useState('metric');
-  const [updateRate, setUpdateRate] = useState(60);
-  const [voice, setVoice] = useState('redbull');
-  const [language, setLanguage] = useState('ko');
+  const [units, setUnits] = useState(saved.units);
+  const [updateRate, setUpdateRate] = useState(saved.updateRate);
+  const [voice, setVoice] = useState(saved.voice);
+  const [language, setLanguage] = useState(saved.language);
   // LIVE by default (the engineer radio needs it); replay is opt-in and only possible with recordings on disk
   const [useRawReplay, setUseRawReplay] = useState(false);
   const [availableReplays, setAvailableReplays] = useState([]);
   const [replayCircuit, setReplayCircuit] = useState('');
   const [replayLap, setReplayLap] = useState('all');
   const [replaySession, setReplaySession] = useState('');
-  const [replaySpeed, setReplaySpeed] = useState(2.0);
+  const [replaySpeed, setReplaySpeed] = useState(saved.replaySpeed);
   // "Keep recordings" (backend state_mgmt/recordings.py): OFF deletes a session's recording when it ends
   const [rec, setRec] = useState(null);   // { keep, total_mb } — null when the backend has no /api/recordings
   const s = SETUP_TEXT[language] || SETUP_TEXT.en;
+  useEffect(() => {
+    saveSetup({ port, tts, units, updateRate, voice, language, replaySpeed });
+  }, [port, tts, units, updateRate, voice, language, replaySpeed]);
 
   useEffect(() => {
-    fetch('http://localhost:8080/api/recordings')
+    fetch(`${API}/api/recordings`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => data && setRec(data))
       .catch(() => {});
   }, []);
   const toggleKeepRecordings = () => {
     if (!rec) return;
-    fetch('http://localhost:8080/api/recordings', {
+    fetch(`${API}/api/recordings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ keep: !rec.keep }),
@@ -3579,7 +3625,7 @@ function SetupPage({ onStart }) {
   };
 
   useEffect(() => {
-    fetch('http://localhost:8080/api/replays')
+    fetch(`${API}/api/replays`)
       .then((res) => res.json())
       .then((data) => {
         if (!data.circuits || data.circuits.length === 0) setUseRawReplay(false);
@@ -3618,7 +3664,8 @@ function SetupPage({ onStart }) {
   const tvDot = TV_DOT[tv.state] || '#f5a623';
   const start = () =>
     onStart({
-      port, tts, units, updateRate, voice, language,
+      port: port >= 1 && port <= 65535 ? port : saved.port,      // an empty field: the port of the last time
+      tts, units, updateRate, voice, language,
       useRawReplay, replayCircuit, replaySession, replayLap, replaySpeed,
     });
 
