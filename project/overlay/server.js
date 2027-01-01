@@ -31,7 +31,7 @@ const RECORD = process.argv.includes('--record'); // samples the player's data t
 
 const MAX_CARS = 24;
 const HEADER = 29;
-const MAX_BODY = 2048;
+const MAX_BODY = 8192;   // a radio line in Korean is JSON-escaped at 6 bytes a letter: 2048 cut the request off
 const UI_KEYS = ['all', 'tower', 'lap', 'onboard', 'halo', 'cards', 'flags', 'fastest', 'edit', 'boxHide', 'radio', 'gapCycle',
   'car', 'compact', 'pauseHide'];
 const OFFSET_HUDS = ['tower', 'onboard', 'lap', 'cards', 'flags', 'fastest', 'radio', 'car'];   // HUDs moved by --dx / --dy
@@ -224,6 +224,13 @@ function parseLapData(buf) { // id 2
   recomputeBest();
 }
 
+// The 3 letters of the tower, from a surname in any script: accents go (Perez with an acute e -> PER), and the letters are counted
+// whole - Hangul stays in syllables (NFD alone leaves its parts), an emoji is not cut in half.
+function towerCode(base) {
+  const plain = base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC');
+  return [...plain].slice(0, 3).join('').toUpperCase();
+}
+
 function parseParticipants(buf) { // id 4
   const layout = layoutOf(buf.length, 1, [[24, 60], [22, 57]]);
   note(4, buf.length, layout);
@@ -240,10 +247,10 @@ function parseParticipants(buf) { // id 4
     let raw = buf.toString('utf8', nameStart, nameStart + 32);
     const z = raw.indexOf('\0');
     if (z >= 0) raw = raw.slice(0, z);
-    c.name = raw.trim();
+    c.name = raw.replace(/\uFFFD+$/, '').trim();   // a name cut at 32 bytes in the middle of a letter ends in U+FFFD
     const parts = c.name.split(/\s+/).filter(Boolean);
     const base = parts.length ? parts[parts.length - 1] : '';
-    c.code = base ? base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').slice(0, 3).toUpperCase() : 'C' + String(i + 1).padStart(2, '0');
+    c.code = base ? towerCode(base) : 'C' + String(i + 1).padStart(2, '0');
     const colorOffset = o + (newer ? 48 : 45);
     c.color = buf.readUInt8(o + (newer ? 47 : 44)) > 0
       ? '#' + buf.subarray(colorOffset, colorOffset + 3).toString('hex') : '';
@@ -709,6 +716,13 @@ function updateUi(action) {
 // never comes (browser closed) clears itself.
 const RADIO_LINGER_MS = 2500;
 const RADIO_MS_PER_WORD = 380;   // when the length of the voice is not known
+// A longer line is cut at a whole word. The card shows 18 lines of about 14 letters, so a line at the limit fits.
+const RADIO_MAX_CHARS = 240;
+function clipWords(text, max) {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max + 1), at = head.lastIndexOf(' ');
+  return (at > 0 ? head.slice(0, at) : text.slice(0, max)) + '\u2026';
+}
 function numberIn(v, lo, hi) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : 0;
@@ -718,10 +732,11 @@ function updateRadio(action) {
   const id = String(action.id || '').slice(0, 80);
   const now = Date.now();
   if (action.action === 'start') {
-    const text = String(action.text || '').replace(/\s+/g, ' ').trim().slice(0, 400);
-    if (!text) return false;
+    const spoken = String(action.text || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    if (!spoken) return false;
+    const text = clipWords(spoken, RADIO_MAX_CHARS);
     const speakFrom = now + numberIn(action.delayMs, 0, 5000);
-    const duration = numberIn(action.durationMs, 0, 30000) || text.split(' ').length * RADIO_MS_PER_WORD;
+    const duration = numberIn(action.durationMs, 0, 30000) || spoken.split(' ').length * RADIO_MS_PER_WORD;
     const driver = String(action.driver || '').replace(/\s+/g, ' ').trim().slice(0, 160);   // the driver's words, if any
     state.radio = { id, text, driver, shownAt: now, speakFrom, speakUntil: speakFrom + duration,
       hideAt: speakFrom + duration + RADIO_LINGER_MS };
@@ -752,8 +767,16 @@ function updateHaloLayout(action) {
     if (!Number.isFinite(value) || value < min || value > max) return false;
     next[field] = value;
   }
+  // The screen (CSS px) the profile was made on: janela/main.js fits a team again on a screen of another shape.
+  // A change that does not say which screen it was made on (the /control page, which may be open on a phone or
+  // another monitor) leaves the profile without one. The overlay window then takes it to have been made on the
+  // screen it covers and sends the same profile back with that view, once per team each time it runs
+  // (janela/main.js); until then a profile without a view is never re-fitted automatically.
+  const view = Array.isArray(action.view) && action.view.length === 2 ? action.view.map(Number) : null;
+  if (view && view.every(v => Number.isFinite(v) && v > 0 && v < 100000)) next.view = view; else delete next.view;
   haloLayouts[profile] = next;
-  fs.writeFileSync(HALO_FILE, JSON.stringify(haloLayouts, null, 2) + '\n');
+  // a file that cannot be written (read-only, locked) must not stop the overlay: the change holds until it closes
+  try { fs.writeFileSync(HALO_FILE, JSON.stringify(haloLayouts, null, 2) + '\n'); } catch (_) {}
   return true;
 }
 
@@ -762,7 +785,7 @@ function updateHudScale(action) {
   const value = Number(action.scale);
   if (!Number.isFinite(value) || value < 0.3 || value > 3) return false;
   hudScales[action.component] = value;
-  fs.writeFileSync(HUD_SCALE_FILE, JSON.stringify(hudScales, null, 2) + '\n');
+  try { fs.writeFileSync(HUD_SCALE_FILE, JSON.stringify(hudScales, null, 2) + '\n'); } catch (_) {}
   return true;
 }
 
@@ -774,7 +797,7 @@ function updateHudOffset(action) {
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.abs(dx) > 100 || Math.abs(dy) > 100) return false;
     hudOffsets[action.component] = { dx: Math.round(dx * 100) / 100, dy: Math.round(dy * 100) / 100 };
   }
-  fs.writeFileSync(HUD_OFFSET_FILE, JSON.stringify(hudOffsets, null, 2) + '\n');
+  try { fs.writeFileSync(HUD_OFFSET_FILE, JSON.stringify(hudOffsets, null, 2) + '\n'); } catch (_) {}
   return true;
 }
 
@@ -818,8 +841,25 @@ function openControlPanel(url) {
   } catch (_) { /* no browser: open the address manually */ }
 }
 
-const server = http.createServer((req, res) => {
+// Only this PC's own pages and programs may change anything. A web site open in the browser can send a POST here
+// too: it could switch on edit mode (the window then takes the mouse from the game), hide HUDs or write the layout
+// files. Such a request names its own site as Origin, and one that reaches this port under another name (DNS
+// rebinding) carries that name as Host. The overlay's pages post from the address they were loaded from (Origin =
+// http://Host); the web app's backend and the overlay window send no Origin at all.
+function ownRequest(headers) {
+  const host = String((headers && headers.host) || '').toLowerCase();
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(host.replace(/:\d+$/, ''))) return false;
+  const origin = headers.origin;
+  return origin === undefined || String(origin).toLowerCase() === 'http://' + host;
+}
+
+function route(req, res) {
   const url = (req.url || '/').split('?')[0];
+  if (req.method === 'POST' && !ownRequest(req.headers)) {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ error: 'not allowed' }));
+    return;
+  }
   if (req.method === 'POST' && (url === '/api/ui' || url === '/api/halo-layout' || url === '/api/scale' || url === '/api/offset'
       || url === '/api/radio')) {
     let body = '';
@@ -830,10 +870,13 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       let action;
       try { action = JSON.parse(body); } catch (_) {}
-      const ok = url === '/api/ui' ? updateUi(action)
-        : url === '/api/radio' ? updateRadio(action)
-        : url === '/api/halo-layout' ? updateHaloLayout(action)
-        : url === '/api/offset' ? updateHudOffset(action) : updateHudScale(action);
+      let ok = false;
+      try {
+        ok = url === '/api/ui' ? updateUi(action)
+          : url === '/api/radio' ? updateRadio(action)
+          : url === '/api/halo-layout' ? updateHaloLayout(action)
+          : url === '/api/offset' ? updateHudOffset(action) : updateHudScale(action);
+      } catch (err) { requestFailed(res, err); return; }
       res.writeHead(ok ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(ok ? (url === '/api/ui' ? state.ui : url === '/api/radio' ? { radio: state.radio }
         : url === '/api/halo-layout' ? state.haloLayouts
@@ -906,7 +949,23 @@ const server = http.createServer((req, res) => {
   } else {
     res.writeHead(404); res.end('not found');
   }
-});
+}
+
+// One bad request must not stop the overlay (the HUD would blink and its switches reset when the app starts it
+// again): an address that cannot be decoded ("/local-assets/%") or names no possible file ("%00") is answered
+// 400, anything else that goes wrong 500.
+function requestFailed(res, err) {
+  const badPath = err instanceof URIError || (err && err.code === 'ERR_INVALID_ARG_VALUE');
+  if (!badPath) console.error('Request failed: ' + ((err && err.message) || err));
+  try {
+    if (!res.headersSent) res.writeHead(badPath ? 400 : 500);
+    res.end('');
+  } catch (_) { /* the connection is gone */ }
+}
+function handleRequest(req, res) {
+  try { route(req, res); } catch (err) { requestFailed(res, err); }
+}
+const server = http.createServer(handleRequest);
 
 if (require.main === module) {
   // F1 AI Race Engineer: push the state as fast as the game's 60 Hz data changes it (it used to go out every
@@ -962,4 +1021,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { state, handlePacket, refreshLink, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset, parseCarDamage };
+module.exports = { state, handlePacket, refreshLink, updateUi, updateRadio, updateHaloLayout, updateHudScale, updateHudOffset, parseCarDamage,
+  ownRequest, handleRequest };

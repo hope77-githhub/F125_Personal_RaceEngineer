@@ -121,6 +121,14 @@
   #qCards { position: absolute; left: 50%; bottom: 3vh; display: none; gap: .35rem; align-items: stretch;
     transform: translateX(-50%) scale(var(--cards-scale, 1)); transform-origin: center bottom;
     filter: drop-shadow(.1rem .15rem .3rem #000a); }
+  /* 4:3 and 5:4 screens: the three cards are nearly as wide as the screen and ran into a full tower (22 cars);
+     a little smaller they stay clear of it, also of the wider red-flag tower (14rem) on 5:4 */
+  @media (max-aspect-ratio: 3/2) {
+    #qCards { transform: translateX(-50%) scale(calc(var(--cards-scale, 1) * .85)); }
+  }
+  @media (max-aspect-ratio: 13/10) {
+    #qCards { transform: translateX(-50%) scale(calc(var(--cards-scale, 1) * .78)); }
+  }
   .qc { width: 15.4rem; background: #0b0c0fee; color: #fff; }
   .qc.hide { visibility: hidden; }
   .qh { display: flex; align-items: center; height: 1.9rem; gap: .4rem; }
@@ -228,12 +236,16 @@
   #tower .row.sep { margin-top: .3rem; }
 
   /* F1 AI Race Engineer: car status card under the lap card (practice and race): tyre wear per wheel, laps of
-     fuel in hand, bodywork damage. What the driver would otherwise open the in-game MFD for. */
-  #carCard { position: absolute; right: 1.6rem; top: calc(3.4vh + 6.3rem); width: 15.4rem; display: none;
+     fuel in hand, bodywork damage. What the driver would otherwise open the in-game MFD for.
+     As wide as the lap card; with fuel and damage both on it, it grows to the left until every label is inside
+     its box (no box gets narrower than what it says). It stops .6rem short of the fastest-lap banner (32rem wide,
+     centred): on a 4:3 or 5:4 screen the boxes that do not fit beside each other go on a second row instead. */
+  #carCard { position: absolute; right: 1.6rem; top: calc(3.4vh + 6.3rem); width: max-content; min-width: 15.4rem;
+    max-width: max(15.4rem, calc(50vw - 18.2rem)); flex-wrap: wrap; display: none;
     transform: scale(var(--car-scale, 1)); transform-origin: top right;
     background: #0b0c0fee; color: #fff; filter: drop-shadow(.1rem .15rem .3rem #000a); }
   #carCard.on, body.edit #carCard { display: flex; }
-  #carCard .ccBox { flex: 1; min-width: 0; padding: .3rem .55rem .36rem; border-left: 1px solid #ffffff1c; }
+  #carCard .ccBox { flex: 1; min-width: max-content; padding: .3rem .55rem .36rem; border-left: 1px solid #ffffff1c; }
   #carCard .ccBox:first-child { border-left: 0; flex: 1.45; }
   #carCard .ccBox.off { display: none; }
   body.edit #carCard .ccBox.off { display: block; }
@@ -297,8 +309,9 @@
   #radioLogo[data-team="1"], #radioLogo[data-team="221"], #radioLogo[data-team="2"], #radioLogo[data-team="222"] {
     filter: grayscale(1) brightness(1.8); }
   #radioLogo svg { width: 1.9rem; }
-  /* at most nine lines; when a long radio does not fit, the oldest lines leave at the top */
-  #radioCard .rcText { margin: 0 .34rem 0 .4rem; max-height: 10.4em; overflow: hidden; display: flex;
+  /* at most 18 lines (the card then ends at 94.7vh, just above the bottom of the screen; server.js cuts a very
+     long line); when a radio still does not fit, the oldest lines leave at the top */
+  #radioCard .rcText { margin: 0 .34rem 0 .4rem; max-height: 20.8em; overflow: hidden; display: flex;
     flex-direction: column; justify-content: flex-end; gap: .53em; font: 600 1.02rem/1.155 var(--font);
     text-transform: uppercase; }
   #radioCard .rcText p { font-stretch: var(--rc-text); }
@@ -734,6 +747,7 @@
 
   function renderCards(s, list, limit, cut, show, edit) {
     setCss(el.qCards, 'display', show ? 'flex' : 'none');
+    setOn(root, 'cards-on', show);   // the halo's names make room for the first card (theme-broadcast.css)
     if (!show) return;
     // the player's car always takes the first card; the other two are cars on a flying lap
     const mine = s.cars[s.viewCar ?? s.player];
@@ -1216,7 +1230,9 @@
     node.addEventListener('pointerup', () => {
       if (!drag || drag.mode !== 'move' || drag.id !== id) return;
       if (drag.cur) {
-        if (id === 'halo') post('/api/halo-layout', { team: 'current', x: drag.cur.x, y: drag.cur.y });
+        // view: the screen, not this window - in a browser tab the tab's size would mark the profile as made for a
+        // screen of another shape, and the next automatic fit would replace the position set by hand
+        if (id === 'halo') post('/api/halo-layout', { team: 'current', x: drag.cur.x, y: drag.cur.y, view: [screen.width, screen.height] });
         else post('/api/offset', { component: id, dx: drag.cur.dx, dy: drag.cur.dy });
       }
       endDrag();
@@ -1233,7 +1249,7 @@
     }, { passive: false });
     node.addEventListener('dblclick', () => {
       if (!inEdit()) return;
-      if (id === 'halo') post('/api/halo-layout', { team: 'current', x: 58, y: 58, scale: 1 });
+      if (id === 'halo') post('/api/halo-layout', { team: 'current', x: 58, y: 58, scale: 1, view: [screen.width, screen.height] });
       else post('/api/offset', { component: id, reset: true });
       post('/api/scale', { component: id, scale: 1 });
     });

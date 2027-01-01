@@ -153,8 +153,12 @@ body.has-team-logos .row .team { padding: .4rem .1rem; }
 #haloGauge .rf-paneltxt { fill: #eaf4ff; }
 /* text sits straight on the glass: only a light dark halo behind it for bright liveries and kerbs */
 #haloGauge #rfHalo .rf-paneltxt, #haloGauge #rfHalo .rf-name, #haloGauge #rfHalo .gear, #haloGauge #rfHalo .rf-turn,
-#haloGauge #rfHalo .rf-tag, #haloGauge #rfHalo .rf-tick, #haloGauge #rfHalo .rf-lbl:not(.sm) {
+#haloGauge #rfHalo .rf-tag, #haloGauge #rfHalo .rf-tick, #haloGauge #rfHalo .rf-lbl, #haloGauge #rfHalo .rf-vlbl {
   paint-order: stroke; stroke: #030a16; stroke-width: 1.6px; stroke-linejoin: round; stroke-opacity: .55; }
+/* the small labels (KM/H, MPH: 8 units tall; RECHARGE / DEPLOY: 7) get a thinner one, in proportion, so the
+   letters stay open */
+#haloGauge #rfHalo .rf-lbl.sm { stroke-width: 1.2px; }
+#haloGauge #rfHalo .rf-vlbl { stroke-width: 1.05px; }
 /* lens behind the dial and its gauges: a shade lighter than the glass, the rim fading out */
 #haloGauge .rf-lens { fill: url(#rfLens); }
 #haloGauge #rfHalo .rf-n0 { stop-color: #0e2a52; stop-opacity: .34; }
@@ -214,6 +218,9 @@ body.has-team-logos .row .team { padding: .4rem .1rem; }
 #haloGauge .rf-name .rf-pos { font-weight: 500; }
 #haloGauge .rf-name.dim { fill: #c9ced8; }
 #haloGauge .rf-name.me { font-size: 16.5px; }
+/* qualifying: the first lap card sits right under the names (1 vh apart at the default size, over them once the
+   halo is made larger) and shows the same driver, so the two name lines step aside while the cards are on */
+#root.cards-on #haloGauge .rf-name, #root.cards-on #haloGauge .rf-me { display: none; }
 #haloGauge .rf-rpmbg, #haloGauge .rf-rpmfill { fill: none; stroke-width: 2.6; stroke-linecap: round; }
 #haloGauge .rf-rpmbg { stroke: #8d97a6; opacity: .38; }
 #haloGauge .rf-rpmfill { stroke: var(--rf-team, #6cc4ff); filter: drop-shadow(0 0 1.5px var(--rf-team, #2f9be0)); }

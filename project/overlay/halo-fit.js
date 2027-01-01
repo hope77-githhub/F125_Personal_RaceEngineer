@@ -18,7 +18,9 @@ const HUD = {
   originX: 0.508, originY: 0.765, curv: 6.30e-4, span: 200, homeX: 58, homeY: 58,
 };
 const LIMITS = { x: [10, 90], y: [10, 85], scale: [0.5, 2] };   // what /api/halo-layout accepts
-const SIZE_RANGE = [0.75, 1.4];                                 // accepted halo size vs the measured one
+// Accepted halo size vs the measured one. Cars and the game's camera FOV setting differ a lot (a real fit on this
+// machine came out at 0.76), and a 5:4 screen shows the halo 1.42x larger if the game keeps its vertical view.
+const SIZE_RANGE = [0.6, 1.6];
 
 // screen position of the HUD's halo apex with no calibration, in a w x h view
 function hudApex(w, h) {
@@ -27,8 +29,10 @@ function hudApex(w, h) {
 }
 
 // BGRA bitmap (Electron NativeImage.toBitmap() on Windows) -> grayscale, box-downscaled to about `target` px wide
+// on a 16:9 screen. Wider screens keep the same height (about target * 9/16 rows): the halo is as tall there as on
+// 16:9, and a 32:9 capture squeezed to `target` px wide left too few rows to measure its curve.
 function toGray(data, width, height, target = 640) {
-  const step = Math.max(1, Math.round(width / target));
+  const step = Math.max(1, Math.round(Math.min(width / target, height / (target * 9 / 16))));
   const w = Math.floor(width / step), h = Math.floor(height / step);
   const g = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
@@ -180,4 +184,14 @@ function fitHalo(capture, view, { hudScale = 1 } = {}) {
   return { ok: true, layout, apex: D, scale: S, coverage: found.coverage };
 }
 
-module.exports = { fitHalo, findHaloEdge, toGray, hudApex, HUD };
+// A profile carries the screen it was fitted on (view: [width, height], CSS px). Its offsets are % of that screen,
+// so on a screen of another shape (16:9 -> ultrawide, 16:10 ...) they no longer land on the halo and the automatic
+// fit runs again. A profile without a view (adjusted on /control, or older) is not re-fitted; the overlay window
+// gives it the view of the screen it covers the first time it sees it (janela/main.js).
+function fittedForOtherScreen(profile, view) {
+  const v = profile && profile.view;
+  if (!Array.isArray(v) || !(v[0] > 0) || !(v[1] > 0) || !view || !(view.width > 0) || !(view.height > 0)) return false;
+  return Math.abs((v[0] / v[1]) / (view.width / view.height) - 1) > 0.02;
+}
+
+module.exports = { fitHalo, findHaloEdge, toGray, hudApex, fittedForOtherScreen, HUD };

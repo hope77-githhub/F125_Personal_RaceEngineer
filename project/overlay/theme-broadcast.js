@@ -376,7 +376,9 @@
       turnLbl.setAttribute('y', on ? 22 : 14);
     }, ['data-dir']);
     // positions: car ahead (dim) above, the viewed car below; both written along the curve, squeezed only if a long
-    // name would not fit. The viewed car is marked by a soft glow of its team colour (--rf-team) behind the name and
+    // name would not fit. A name that would have to be squeezed by more than 1.3 (unreadable) is shortened instead:
+    // its last word, 12 letters at most, and if that is still too long the 3-letter code of the tower.
+    // The viewed car is marked by a soft glow of its team colour (--rf-team) behind the name and
     // a thin underline, both fading out at the ends - no box.
     const N_IN = L_DIV - 6, N_OUT = L_OUT + 3;
     grad('rfTeamX', N_OUT, N_IN, [[0, 'rf-t0'], [0.22, 'rf-t1'], [0.78, 'rf-t1'], [1, 'rf-t0']]);
@@ -394,15 +396,24 @@
       const pos = mk('tspan', { class: 'rf-pos' }), name = mk('tspan', { dx: 7 });
       tp.append(pos, name);
       t.appendChild(tp);
+      const fs = cls.includes('me') ? 16.5 : 14, TIGHTEST = 1.3;
+      let laid = null;                    // the place and full name the line was last laid out for
       return (c) => {
         const p = c ? String(c.pos) : '', n = c ? String(c.name || c.code || '').toUpperCase() : '';
-        if (pos.textContent !== p || name.textContent !== n) {
+        if (laid !== p + '\n' + n) {
+          laid = p + '\n' + n;
           pos.textContent = p;
-          name.textContent = n;
           tp.removeAttribute('textLength');
           tp.removeAttribute('lengthAdjust');
           // the halo is display:none until shown, where text has no length yet: estimate from the letters
-          const fs = cls.includes('me') ? 16.5 : 14, len = t.getComputedTextLength() || (p.length + n.length + 1) * fs * 0.72;
+          const write = (s) => { name.textContent = s; return t.getComputedTextLength() || (p.length + [...s].length + 1) * fs * 0.72; };
+          let len = write(n);
+          if (len > room * TIGHTEST) {
+            const last = [...(n.split(/\s+/).filter(Boolean).pop() || n)].slice(0, 12).join('');
+            if (last !== n) len = write(last);
+            const code = String((c && c.code) || '').toUpperCase();
+            if (len > room * TIGHTEST && code && code !== last) len = write(code);
+          }
           if (len > room) { tp.setAttribute('textLength', f1(room)); tp.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
         }
         if (box) box.style.display = n ? '' : 'none';

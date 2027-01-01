@@ -93,9 +93,12 @@ tower / hide-on-pause switches in `hud-prefs.json` (personal, never committed).
 **Halo auto-fit:** the overlay can find your car's halo on screen by itself. The first time you drive a team that
 has no halo profile yet (halo HUD on, 80+ km/h), the window hides its HUD for a quarter of a second, captures the
 screen, finds the halo's top bar (`halo-fit.js`) and saves the HUD's position and size for that team. Press
-`Ctrl+Alt+A` (or the **Auto-fit to my car** button in `/control`) to do it again, e.g. after changing the camera or
-monitor. It needs a clear view of the halo: with a menu or another window over it nothing is changed and a notice
-says so. The result is a normal per-team profile, so edit mode and `/control` can still fine-tune it.
+`Ctrl+Alt+A` (or the **Auto-fit to my car** button in `/control`) to do it again, e.g. after changing the camera.
+A profile remembers the screen it was made on: on a monitor of another shape (16:9 to ultrawide, 16:10 ...) the
+team is fitted again by itself. A profile that does not say which screen it was made on (saved by an older version,
+or adjusted with the sliders in `/control`) is taken to belong to the screen the overlay is on when it next sees it,
+once per team each time the overlay runs. It needs a clear view of the halo: with a menu or another window over it
+nothing is changed and a notice says so. The result is a normal per-team profile, so edit mode and `/control` can still fine-tune it.
 
 Page options: `?gap=leader` shows the gap to the leader instead of the car ahead, `?rows=10` limits the tower to ten
 rows, `?theme=original` turns the broadcast theme off.
@@ -145,9 +148,10 @@ stays at exactly zero for over a second can hide it even if it is still required
 | `diagnose.bat` | Records one packet per type to `dump/id*-size*.bin` and samples your car every 500 ms to `dump/player-samples.jsonl`. `dump/` is local and git-ignored — it can contain your session data, so review it before sharing. |
 | `node check-dump.js` | Checks parsing of the packets recorded in `dump/` |
 | `node check-turns.js` | Tests turn learning on a synthetic track |
-| `node check-halo-fit.js` | Tests the halo auto-fit on synthetic TV Pod frames (positions, sizes, ultrawide, covered halo) |
+| `node check-halo-fit.js` | Tests the halo auto-fit on synthetic TV Pod frames (positions, sizes, 16:9 to 32:9, 16:10, 4:3, 5:4, display scaling, covered halo) |
 | `node check-hide.js` | Checks when the HUD leaves the screen and comes back: no data, pause, garage and pit lane, end of the race, new session |
-| `node check-window.js` | Checks that the window starts and registers its hotkeys, without opening it |
+| `node check-window.js` | Checks the window without opening it: start-up and hotkeys, leaving the screen when there is nothing to draw, following the display, and when a halo profile is fitted again (another screen shape, a profile without a screen) |
+| `node check-server.js` | Checks the server without the game or an open port: tower codes from names in any script, the length of a radio line, who may change the overlay (this PC's own pages and programs only), bad requests, layout files that cannot be written |
 | `node server.js` + `node replay-dump.js` | Replays the recorded packets to a local server (a frozen sample, not a moving lap) |
 
 ## Performance

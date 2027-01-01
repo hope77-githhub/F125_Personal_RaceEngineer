@@ -55,8 +55,10 @@ function pollUi() {
 }
 
 app.whenReady().then(() => {
-  const display = screen.getPrimaryDisplay();
-  const { bounds } = display;
+  // The overlay covers the primary display. It is read again each time it is needed: the resolution or the Windows
+  // display scaling can change while the overlay runs (another monitor plugged in, the game switching resolution).
+  const primary = () => screen.getPrimaryDisplay();
+  const { bounds } = primary();
   const win = new BrowserWindow({
     x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
     transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
@@ -76,6 +78,8 @@ app.whenReady().then(() => {
     console.log('Edit mode:', on ? 'ON (mouse active)' : 'off (click-through)');
   };
   setInterval(pollUi, 400);
+  const coverDisplay = () => { if (!win.isDestroyed()) win.setBounds(primary().bounds); };
+  for (const event of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(event, coverDisplay);
   win.webContents.on('render-process-gone', (_e, details) => console.error('Overlay page crashed:', details.reason));
   win.loadURL(overlayUrl);
   // Stay above the game. A borderless-fullscreen game puts its own window back on top whenever it is activated
@@ -114,6 +118,7 @@ app.whenReady().then(() => {
     const opacity = win.getOpacity();
     try {
       const state = await getJson('/state');
+      const display = primary();
       const { width, height } = display.bounds, sf = display.scaleFactor || 1;
       win.setOpacity(0);
       await new Promise(r => setTimeout(r, 250));
@@ -130,7 +135,7 @@ app.whenReady().then(() => {
         if (!auto) send({ toast: 'HALO AUTO-FIT: halo not found - drive with the halo in clear view, then Ctrl+Alt+A' });
         return false;
       }
-      post('/api/halo-layout', { team: 'current', x: res.layout.x, y: res.layout.y, scale: res.layout.scale });
+      post('/api/halo-layout', { team: 'current', x: res.layout.x, y: res.layout.y, scale: res.layout.scale, view: [width, height] });
       send({ toast: 'HALO FITTED TO YOUR CAR' + (auto ? ' (AUTO)' : '') + ' | Ctrl+Alt+A to redo' });
       return true;
     } catch (e) {
@@ -143,9 +148,12 @@ app.whenReady().then(() => {
     }
   };
   requestAutofit = () => { autoFitHalo(); };
-  // automatic: while you drive (halo HUD on, 80+ km/h for two polls) a team without its own halo profile is
-  // fitted once; a failed try (halo hidden, other camera) is retried at most 3 times, 20 s apart
+  // automatic: while you drive (halo HUD on, 80+ km/h for two polls) a team without its own halo profile, or with
+  // one fitted on a screen of another shape, is fitted once; a failed try (halo hidden, other camera) is retried
+  // at most 3 times, 20 s apart. A fit that worked starts the count again, so the next change of screen (docking
+  // and undocking a laptop several times in one run) is fitted too.
   const tried = new Map();
+  const stamped = new Set();
   let driving = 0;
   setInterval(async () => {
     if (!haloFit || fitting) return;
@@ -155,11 +163,21 @@ app.whenReady().then(() => {
     const team = car ? String(car.team) : '';
     const live = s.connected && !s.paused && s.ui && s.ui.all && s.ui.halo && !s.ui.edit && s.car && s.car.speed >= 80;
     driving = live ? driving + 1 : 0;
-    if (driving < 2 || !team || team === '255' || (s.haloLayouts && s.haloLayouts[team])) return;
+    const profile = s.haloLayouts && s.haloLayouts[team];
+    // A profile that does not say which screen it was made on (saved before profiles did, or adjusted on /control)
+    // could never be told from one made for a screen of another shape. The first time one is seen it is taken to
+    // have been made on this screen and saved again with it; after that it is re-fitted like any other profile.
+    if (profile && !Array.isArray(profile.view) && team !== '255' && !stamped.has(team)) {
+      stamped.add(team);
+      const { width, height } = primary().bounds;
+      post('/api/halo-layout', { team: 'current', x: profile.x, y: profile.y, scale: profile.scale, view: [width, height] });
+      return;
+    }
+    if (driving < 2 || !team || team === '255' || (profile && !haloFit.fittedForOtherScreen(profile, primary().bounds))) return;
     const t = tried.get(team) || { n: 0, at: 0 };
     if (t.n >= 3 || Date.now() - t.at < 20000) return;
     tried.set(team, { n: t.n + 1, at: Date.now() });
-    await autoFitHalo({ auto: true });
+    if (await autoFitHalo({ auto: true })) tried.set(team, { n: 0, at: Date.now() });
   }, 1500);
 
   // Each action has more than one hotkey: if one is taken by another program, the other still works.
