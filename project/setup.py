@@ -81,6 +81,7 @@ def include_files():
     files += [
         (_src("docs", "tracks"), os.path.join("docs", "tracks")),   # racing lines (circuit_data/manager.py)
         (_src("frontend", "dist"), os.path.join("frontend", "dist")),
+        (_src("app-icon.ico"), "app-icon.ico"),                     # for the taskbar (taskbar.py)
     ]
     if os.path.exists(_src("docs", "debug_payload.json")):
         files.append((_src("docs", "debug_payload.json"), os.path.join("docs", "debug_payload.json")))
@@ -99,7 +100,7 @@ def check_not_running():
     out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE_NAME}", "/NH"],
                          capture_output=True, text=True, errors="replace").stdout
     if EXE_NAME.lower() in out.lower():
-        sys.exit(f"{EXE_NAME} is running. Close it (its console window) and build again.")
+        sys.exit(f"{EXE_NAME} is running. Close its window and build again.")
 
 
 def is_installed(name):
@@ -237,7 +238,7 @@ APP_PACKAGES = ["telemetry", "state_mgmt", "circuit_data", "radio"]
 build_exe_options = {
     "build_exe": TARGET_DIR,
     "packages": packages_to_ship(),
-    "includes": ["app_paths", "app_window", "bug_log", "overlay_manager", "presence", "support", "backend.main"],
+    "includes": ["app_paths", "app_window", "bug_log", "overlay_manager", "presence", "support", "taskbar", "backend.main"],
     "excludes": [
         "tkinter", "test", "unittest", "pytest", "_pytest", "IPython", "numpy", "pandas", "scipy",
         "matplotlib", "PIL", "torch", "torchvision", "torchaudio", "PyQt5", "PyQt6", "PySide6",

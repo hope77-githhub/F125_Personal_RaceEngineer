@@ -67,7 +67,8 @@ def test_the_app_starts_without_a_console_and_with_its_icon(build):
     with open(program["icon"], "rb") as f:
         head = f.read(6)
     assert head[:4] == b"\x00\x00\x01\x00" and head[4] >= 6            # an .ico with every size Windows asks for
-    assert {"app_window", "bug_log", "presence", "support"} <= set(build.build_exe_options["includes"])
+    assert {"app_window", "bug_log", "presence", "support", "taskbar"} <= set(build.build_exe_options["includes"])
+    assert (program["icon"], "app-icon.ico") in build.include_files()         # the taskbar takes it from there
 
 
 def test_the_overlay_window_is_installed_into_the_build(build, monkeypatch, tmp_path):

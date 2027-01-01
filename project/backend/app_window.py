@@ -11,10 +11,12 @@ import subprocess
 import sys
 import webbrowser
 
+import taskbar
+
 logger = logging.getLogger(__name__)
 
 IS_WIN = sys.platform == "win32"
-TITLE = "F1 Race Engineer"
+TITLE = taskbar.TITLE
 APP_WINDOW_BROWSERS = {"chrome.exe", "msedge.exe", "whale.exe", "brave.exe", "vivaldi.exe"}
 USER_CHOICE = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice"
 
@@ -45,6 +47,7 @@ def open_page(url):
     if command:
         try:
             subprocess.Popen(command)
+            taskbar.keep_icon(command[0])
             return True
         except OSError as e:
             logger.warning(f"Could not open {command[0]} as a window: {e}")
