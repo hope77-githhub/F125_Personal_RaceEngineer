@@ -1,8 +1,12 @@
 # 🏎️ F1 AI Race Engineer
 
+<img src="project/docs/images/app_icon.svg" width="96" alt="App icon: an engineer with cap and headset">
+
 > A personal race engineer for **EA SPORTS™ F1 25** (including the 2026 season pack). It reads the game's live telemetry, talks to you on the team radio like a real F1 engineer, draws broadcast-style TV graphics over the game, and breaks every lap down corner by corner.
 >
 > 🇰🇷 한국어 안내: [README_ko.md](README_ko.md)
+
+**To use it, go to [Install and start](#-install-and-start).** You don't need to know any programming, and there is nothing else to install. To run it from source or change it, see [For developers](#-for-developers).
 
 ## 🎬 Demo
 
@@ -22,6 +26,81 @@
 | 0:38 | Cold tyres after the first laps | *"The tyres are cold. Push harder to bring the temperature up."* |
 | all along | Halo HUD: speed (km/h, mph), gear, RPM, brake / throttle, battery, boost / overtake, active aero, the next turn | |
 
+## 🚀 Install and start
+
+**What you need:** a Windows PC with F1 25 and about 1 GB of free space. The app runs on the same PC as the game.
+
+### 1. Download and unzip
+1. Open the [download page (Releases)](https://github.com/hope77-githhub/F125_Personal_RaceEngineer/releases).
+2. Under the newest version, open **Assets** and click `F1RaceEngineer.zip`. If you see no file there, it has not been uploaded yet.
+3. Right-click the downloaded file and choose **Extract All**. Pick a place you will find again, such as Documents or the desktop.
+
+The app does not start from inside the zip, so unzip it first. Keep it out of `Program Files`, where it cannot save its settings and recordings.
+
+### 2. Start the app
+1. Open the unzipped `F1RaceEngineer` folder and double-click **F1RaceEngineer**, the file with the engineer in cap and headset.
+2. If a blue window says **Windows protected your PC**, click **More info** and then **Run anyway**. It can appear because this is a hobby app without a paid signature. Do this only with the file from the download page above.
+3. If the **firewall** asks, click **Allow**. The app needs it to receive the game's data.
+
+After a moment this screen opens. With Chrome, Edge or Whale as your default browser it gets a window of its own; other browsers, such as Firefox, open a tab.
+
+![The screen that waits for the game and shows the telemetry settings to use](project/docs/images/ui_waiting_en.png)
+
+The app starts in Korean. For English, click **나가기** at the top right, then **EN**, then **Start LIVE**. It remembers this.
+
+### 3. Set up the game (once)
+In F1 25 go to **Settings → Telemetry** and use the same values as in the app's table.
+
+| In the game | Value |
+|---|---|
+| UDP Telemetry | **On** |
+| UDP Broadcast Mode | **Off** |
+| UDP IP Address | **127.0.0.1** |
+| UDP Port | **20777** |
+| UDP Send Rate | **60 Hz** |
+| UDP Format | **2026** |
+
+To see the TV graphics over the game, set its display mode to **borderless / windowed fullscreen**. In full screen the game covers them.
+
+### 4. Drive
+Enter a practice, qualifying or race session and start driving. Three things come on by themselves:
+
+* **Analysis:** the waiting screen turns into the live analysis.
+* **TV graphics:** a timing tower and a speed display appear over the game.
+* **The engineer:** he talks to you on the radio, and his words are also on the analysis screen.
+
+![The analysis screen while driving](project/docs/images/ui_live_en.png)
+
+The radio plays from the analysis screen, so leave it open while you drive. If it asks for a click, click anywhere on it once and the sound comes on.
+
+To switch off the radio or the TV graphics, or to change the units (km/h or mph) or the language, click **EXIT** at the top right. That opens the start screen; **Start LIVE** brings you back.
+
+### 5. Close it
+**Close the analysis window.** A few seconds later everything is off, the TV graphics too. If it opened as a tab, close that tab.
+
+Next time just double-click `F1RaceEngineer` again. To keep it on the taskbar, right-click the **file** and pin that, not the open window.
+
+### If something does not work
+
+| What you see | What to try |
+|---|---|
+| Nothing opens after the double-click | Wait about 10 seconds and double-click again, or type `localhost:8080` into your browser's address bar. If that does not help, send the bug log (below). |
+| It stays on "Waiting for the game" | Compare the game's settings with the table again, and drive in a session instead of staying in the menus. A row marked red is the wrong one. Close other telemetry apps such as SimHub. |
+| No radio | Click the analysis screen once and check that the button at the top right says **Radio ON**. |
+| No TV graphics | Check that the game runs **borderless** and that the button at the top right does not say **TV OFF**. They hide on purpose while the game is paused, in the pits and after the race. **Ctrl+Alt+H** may have hidden them too. |
+| The speed display is not on the car | With the car in view, press **Ctrl+Alt+A** to fit it. |
+| "The app is not running" | Double-click `F1RaceEngineer` again. |
+
+### Report a bug
+When something goes wrong, the app writes it into **bug-log.txt**, right beside the `F1RaceEngineer` file.
+
+1. On the [Issues page](https://github.com/hope77-githhub/F125_Personal_RaceEngineer/issues) click **New issue**. You need a GitHub account.
+2. Write in a line or two what you did and what happened, and drag `bug-log.txt` into the text box.
+
+The file holds the versions of the app and of Windows, what the app did, and the errors. Your Windows user name is taken out. Anyone can see what you post on the Issues page.
+
+If there is no `bug-log.txt`, type `%LOCALAPPDATA%\F1RaceEngineer` into the address bar of the Windows Explorer. It is written there when the app's own folder cannot be written to.
+
 ## ✨ What it does
 * **🎧 A race engineer on the team radio** — 73 race situations, from the formation lap to the chequered flag: places won and lost, the gap ahead and behind and how it changes, where you are quicker than the car ahead, pit window and box calls with your rejoin position, safety car and flags, penalties, damage, fuel, battery, rain, laps to go. After a lap he tells you how far off your best it was and which turn cost the time and why. Ask him questions ("Can I catch the car ahead?") in Korean or English.
 * **📺 Broadcast TV graphics over the game** — timing tower, lap cards, a car status card (tyre wear, fuel margin, damage), fastest-lap banner, flags and safety-car delta, a team radio card, and a halo HUD laid onto the car, drawn transparently on top of the game window.
@@ -31,35 +110,26 @@
   * **Stint forecast** — tyre wear per lap, the wear expected at the flag, laps left to 70 %, the fuel margin, and one line saying whether you need to pit.
 * **🗺 Corner maps for 24 tracks** and **⏪ replays** of your recorded sessions without the game.
 
-## 🧭 How it works
-```mermaid
-flowchart LR
-    G["F1 25<br/>UDP telemetry 60 Hz"] --> A["This app (Python)<br/>port 20777"]
-    A --> D["Dashboard<br/>localhost:8080"]
-    A --> E["Race engineer<br/>situations → radio call"]
-    E --> D
-    D --> V["Voice: chime + pre-recorded line<br/>through a radio filter"]
-    A -- "forwards every packet" --> O["TV overlay<br/>(Node + Electron, port 20778)"]
-    D -- "radio card" --> O
-```
-* The engineer's lines are **pre-recorded** (1,174 sentences, one per value: "Position eleven", "zero point three seconds" …), so nothing is synthesised while you race and the GPU stays with the game.
-* The radio speaks only while the game is sending data, and the overlay hides 3 s after the game stops sending.
+## 📸 Screenshots
 
-## 🚀 Quick start
-Tested on Windows 11, Python 3.12, F1 25. The built UI is included, so you need Node.js only for the TV overlay.
+**TV overlay and halo HUD**: timing tower, fastest-lap banner, sector card and the halo HUD, drawn transparently over the game.
 
-```bash
-pip install -r project/requirements.txt
-python project/run_app.py
-```
+![TV overlay and halo HUD](project/docs/images/05_tv_overlay_hud.webp)
 
-The browser opens at `http://localhost:8080` (add `--no-browser` to stop that). Only this PC can open it; add `--host 0.0.0.0` to let other devices on your network in.
+| Start a session | Live |
+| :---: | :---: |
+| ![Session start screen](project/docs/images/ui_setup_en.png) | ![Live tab](project/docs/images/ui_live_en.png) |
+| Pick LIVE (the game) or a replay, and switch the engineer radio, TV overlay and recordings on or off. | Delta to your best lap and the predicted lap time, speed and pedal traces, standings around your own position, team radio. |
+| **Lap analysis** | **Lap comparison** |
+| ![Lap summary and pace by lap](project/docs/images/ui_laps_en.png) | ![Lap comparison](project/docs/images/ui_compare_en.png) |
+| Best, average, theoretical best and consistency, pace by lap, and the lap list. | Two laps overlaid: speed, time gained and lost, pedals, and the corners that cost the most time. |
+| **Corners** | **Circuit map** |
+| ![Corner table](project/docs/images/ui_corners_en.png) | ![Circuit map](project/docs/images/ui_track_en.png) |
+| Entry / apex / exit speed, gear, pedals, braking point, peak G and time against a rival, corner by corner. | Turn numbers and the cars on the racing line; click a turn and its record appears beside the map. |
 
-1. **In the game** (Settings → Telemetry): UDP Telemetry **On** · Broadcast Mode Off · IP `127.0.0.1` · Port `20777` · Send Rate **60 Hz** · UDP Format **2026**.
-2. **In the app**: keep **LIVE** selected and the **Engineer radio** switch on, then click **Start LIVE**.
-3. Start a Practice, Qualifying or Race session. Keep the dashboard open: it plays the radio.
+**Practice setup analysis**: your best lap against the fastest other car, with a keep / change verdict and the value to try.
 
-**Standalone .exe:** run `project/build.bat` (cx_Freeze). It builds `project/build/F1RaceEngineer/F1RaceEngineer.exe`, which runs without Python; close its console window to quit. The TV overlay still needs Node.js on PATH.
+![Practice Setup Analysis](project/docs/images/09_practice_setup_analysis.png)
 
 ## 🎧 Engineer radio
 The session type comes from the game. As on real team radio, urgent calls (safety car, box, flags, penalties) cut into the line on air; the others wait until the line ends, go out on a straight, and in order of importance. A call that waited too long is dropped rather than said late. Numbers are always the real ones from the game, and a value with no recorded sentence is left out rather than rounded.
@@ -98,8 +168,8 @@ The session type comes from the game. As on real team radio, urgent calls (safet
 ## 📺 TV overlay
 Based on [f1-25-tv-overlay](https://github.com/thenotrealuser/f1-25-tv-overlay) (MIT), included in `project/overlay/`.
 
-1. Install **Node.js 18+** and set the game to **borderless / windowed fullscreen**.
-2. It is **on by default** and appears as soon as the game sends telemetry. Turn it on or off with the **TV overlay** switch on the start screen or **📺 TV** in the dashboard. The overlay window (Electron, ~370 MB) downloads once, when you click **Install**.
+1. Set the game to **borderless / windowed fullscreen**.
+2. It is **on by default** and appears as soon as the game sends telemetry. Turn it on or off with the **TV overlay** switch on the start screen or the **TV** button at the top right of the analysis screen.
 3. Hotkeys: **Ctrl+Alt+H** show / hide · **Ctrl+Alt+E** edit layout · **Ctrl+Alt+A** fit the halo to your car · **Ctrl+Alt+C** car status card · **Ctrl+Alt+R** compact tower. Settings: `http://127.0.0.1:8090/control`.
 
 What it shows:
@@ -114,7 +184,7 @@ What it shows:
 The game sends UDP to one port only, so the app receives on 20777 and forwards every packet to the overlay on 20778 the moment it arrives. Replays feed the overlay too.
 
 ## ⏪ Replay
-* After driving live, choose **Replay** on the start screen and pick **circuit → session → lap** and the playback speed.
+* Turn on **Keep recordings**, drive live once, then go to the start screen with **EXIT**, choose **Replay** and pick **circuit → session → lap** and the playback speed.
 * Recordings (`project/backend/data/circuit_<track>/lap*.jsonl`, about 45 MB per minute of driving) are not in the repository and are **deleted automatically** when the next session starts or the app closes. To keep them, turn on the **Keep recordings** switch on the start screen.
 
 ## ⚠️ Known limitations
@@ -124,28 +194,53 @@ The game sends UDP to one port only, so the app receives on 20777 and forwards e
 * The radio names no other drivers ("the car ahead"); a name would need its own recorded line for every driver.
 * New radio lines need the fine-tuned voice model and GPT-SoVITS, which are not in the repository. All voice files the app uses are included.
 
-## 📸 Screenshots
+## 💻 For developers
 
-**TV overlay and halo HUD**: timing tower, fastest-lap banner, sector card and the halo HUD, drawn transparently over the game.
+### How it works
+```mermaid
+flowchart LR
+    G["F1 25<br/>UDP telemetry 60 Hz"] --> A["This app (Python)<br/>port 20777"]
+    A --> D["Dashboard<br/>localhost:8080"]
+    A --> E["Race engineer<br/>situations → radio call"]
+    E --> D
+    D --> V["Voice: chime + pre-recorded line<br/>through a radio filter"]
+    A -- "forwards every packet" --> O["TV overlay<br/>(Electron, port 20778)"]
+    D -- "radio card" --> O
+```
+* The engineer's lines are **pre-recorded** (1,174 sentences, one per value: "Position eleven", "zero point three seconds" …), so nothing is synthesised while you race and the GPU stays with the game.
+* The radio speaks only while the game is sending data, and the overlay hides 3 s after the game stops sending.
 
-![TV overlay and halo HUD](project/docs/images/05_tv_overlay_hud.webp)
+### Run from source
+Tested on Windows 11, Python 3.12, F1 25. The built web UI is in the repository, so you need Node.js 18+ only to install the TV overlay's window or to change the web UI.
 
-| Start a session | Live |
-| :---: | :---: |
-| ![Session start screen](project/docs/images/ui_setup_en.png) | ![Live tab](project/docs/images/ui_live_en.png) |
-| Pick LIVE (the game) or a replay, and switch the engineer radio, TV overlay and recordings on or off. | Delta to your best lap and the predicted lap time, speed and pedal traces, standings, team radio. |
-| **Lap analysis** | **Lap comparison** |
-| ![Lap summary and pace by lap](project/docs/images/ui_laps_en.png) | ![Lap comparison](project/docs/images/ui_compare_en.png) |
-| Best, average, theoretical best and consistency, pace by lap, and the lap list. | Two laps overlaid: speed, time gained and lost, pedals, and the corners that cost the most time. |
-| **Corners** | **Circuit map** |
-| ![Corner table](project/docs/images/ui_corners_en.png) | ![Circuit map](project/docs/images/ui_track_en.png) |
-| Entry / apex / exit speed, gear, pedals, braking point, peak G and time against a rival, corner by corner. | Turn numbers and the cars on the racing line; click a turn for its record. |
+```bash
+pip install -r project/requirements.txt
+python project/run_app.py
+```
 
-**Practice setup analysis**: your best lap against the fastest other car, with a keep / change verdict and the value to try.
+* The analysis screen (`http://localhost:8080`) opens by itself, and closing it ends the app. With `--no-browser` nothing opens and the app keeps running. If another program uses 8080, the next free port is taken.
+* Only this PC can open it. Add `--host 0.0.0.0` to let other devices on your network in.
+* The TV overlay's window (Electron, ~370 MB) downloads once, when you click **TV INSTALL** on the analysis screen.
 
-![Practice Setup Analysis](project/docs/images/09_practice_setup_analysis.png)
+### Build the .exe (cx_Freeze)
+```bat
+python -m pip install cx_Freeze -r project\requirements.txt
+project\build.bat zip
+```
 
-## 🎙️ Engineer voice (GPT-SoVITS few-shot fine-tuning)
+* You get `project\build\F1RaceEngineer\F1RaceEngineer.exe` and `project\build\F1RaceEngineer.zip`, the file to hand out. Without `zip` you get the folder only.
+* The PC that builds needs Node.js 18+, to build the web UI and to put Electron into the build. Users need neither Python nor Node.js.
+* Recordings and settings in the build folder survive a rebuild and never go into the zip.
+* With an account number in `project/support.txt` (a copy of `support.example.txt`) the Korean web UI shows a coffee support notice. That file stays out of the repository.
+
+### Change it while it runs
+```bash
+cd project/backend && python main.py --no-browser   # API + WebSocket on :8080
+cd project/frontend && npm install && npm run dev   # UI with hot reload on :5173
+cd project/backend && python -m pytest tests         # radio, debrief, voice coverage, start and close
+```
+
+### Engineer voice (GPT-SoVITS few-shot fine-tuning)
 The voice is **[GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) v2ProPlus**, fine-tuned on **3 min 36 s** of the target voice. Every line is generated in advance; the app only picks and plays the right file.
 
 ```mermaid
@@ -162,12 +257,5 @@ flowchart LR
 * **Quality check:** each line is generated several times, transcribed back with Whisper, and the take closest to the script is kept. Lines the voice could not say clearly were reworded (no number at the very end of a sentence, no "tenths a lap", no "wing").
 * **Output:** 1,174 whole sentences, 56 minutes of speech, 43 MB. Average match with the script 0.93.
 * Tried and dropped: Coqui XTTS-v2 (low similarity), Fish Audio S2 Pro (needs 16–24 GB VRAM).
-
-## 💻 Development
-```bash
-cd project/backend && python main.py --no-browser   # API + WebSocket on :8080
-cd project/frontend && npm install && npm run dev   # UI with hot reload on :5173
-cd project/backend && python -m pytest tests         # radio, debrief and voice-coverage tests
-```
 
 Docs: [data & rendering guide](project/docs/DATA_AND_RENDERING_GUIDE.md) · [setup guide](project/docs/SETUP_GUIDE.md) · [engineer voice lines](project/docs/ENGINEER_VOICE_LINES.md) · [radio package](project/backend/radio/README.md) · [work log](project/README.md)

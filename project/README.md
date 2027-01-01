@@ -2,6 +2,8 @@
 
 > **Institutional-grade telemetry, corner-by-corner kinematics, interactive track geometry, and real-time pit-wall race engineering for EA SPORTS™ F1 25 / F1 26.**
 
+> 앱을 내려받아 쓰는 방법은 저장소 첫 화면의 [README_ko.md](../README_ko.md)에 있어요. 이 문서는 개발 기록이에요.
+
 본 문서는 **F1 AI Race Engineer Dashboard** 프로젝트의 최종 통합 마스터 문서입니다. 본 프로젝트는 F1 25 / F1 26 게임의 고속 UDP 텔레메트리 스트림을 캡처하고, 서킷 기하학(Racing Line)과 코너별 물리 역학(Kinematics)을 실시간으로 역산하여 드라이버에게 실제 F1 피트월 수준의 텔레메트리 분석 및 코칭 인사이트를 제공합니다.
 
 현재 **데이터 파이프라인, 코너 정밀 역산, 인터랙티브 서킷 맵, 리플레이 시뮬레이터 및 Coinbase Design System UI가 100% 구현 완료**되었으며, 마지막 단계로 **AI 엔지니어 음성(TTS) 오디오 트리거 연동**만을 남겨두고 있습니다.
@@ -14,19 +16,21 @@
 ![Session Configuration](docs/images/ui_setup_ko.png)
 * **Recorded Telemetry Replay**: 백엔드에 축적된 실제 주행 데이터셋(Catalunya 9 Laps, Austria 등)을 1x(실시간) ~ 8x 배속으로 선택하여 완주 랩들을 즉시 리플레이 시뮬레이션.
 * **실시간 UDP 수신 설정**: 로컬 포트(`20777`), 갱신 주기(`30Hz` / `60Hz`), 표시 단위(`Metric km/h, °C` / `Imperial mph, °F`) 설정.
-* **다국어 및 AI 페르소나**: 한국어 / 영어 지원, 레드불 엔지니어(Red Bull Engineer), Bono, Ricky 선택 지원.
+* **다국어 및 AI 페르소나**: 한국어 / 영어 지원, 레드불 엔지니어(Red Bull Engineer) 음성.
 
 ---
 
 ### 2. 랩 히스토리 및 코너별 상세 텔레메트리 (Lap History & Corner Telemetry)
-![Lap History and Car Setup](docs/images/02_lap_history_and_setup.png)
+![Lap History](docs/images/ui_laps_ko.png)
 * **멀티 랩 선택 지원**: 완주한 모든 랩(`Lap 1` ~ `Lap 9`) 및 실시간 버퍼(`LIVE`)를 자유롭게 클릭하여 조회.
 * **공식 랩타임 & 섹터 스플릿**: `Packet 11`(`SessionHistory`)의 공식 랩타임과 `S1`, `S2`, `S3` 밀리초 기록 표시.
 * **코너별 정밀 주행 카드 (Bottom Inspector)**:
   * 각 코너 진입(Entry) / 에이펙스(Apex) / 탈출(Exit) 속도(`km/h`), 기어(`G1~G8`), 스로틀(`%`), 브레이크(`%`).
   * 브레이킹 시작 지점(`Brake Point`, m), 스로틀 재전개 지점(`Throttle On`, m), 최대 횡가속도(`Max G`).
   * 라이벌(`vs Ahead` / `vs Leader`) 코너 최저속도 및 페달 조작량 비교 막대그래프.
-* **차량 셋업 및 실시간 타이어 마모도 (우측)**:
+* **차량 셋업 및 실시간 타이어 마모도 (차량 탭)**:
+
+  ![Car Setup and Tyre Wear](docs/images/02_lap_history_and_setup.png)
   * 에어로다이내믹스, 디퍼렌셜, 서스펜션, 브레이크 바이어스 49바이트 셋업 해독.
   * 4개 타이어(`FL`, `FR`, `RL`, `RR`) 실시간 표면 마모도 프로그레스 바.
   * 타이어 디그레이데이션과 트랙 온도를 반영한 **AI Race Engineer Briefing**.
@@ -51,7 +55,7 @@
   * 각 코너의 진입(노란 점), 동적 에이펙스(빨간/파란 점 + `T1~TN`), 탈출(초록 점) 인터랙티브 마커 지원.
   * 랩마다 드라이버가 실제로 최저 속도를 찍은 지점(**Dynamic Apex**)에 맞춰 마커가 실제 주행 궤적대로 이동.
   * 트랙 위 실시간 차량 위치(내 차: 녹색, 경쟁차: 흰색) 및 공식 섹터 분할선(`S1`, `S2`, `S3`) 표시.
-* **Sector Analysis (우측)**:
+* **Sector Analysis (랩 분석 탭)**:
   * 전 랩의 공식 섹터 타임 히스토리 테이블.
   * 선택 랩의 섹터별 라이벌 대비 득실 비교 바 차트.
 
@@ -251,7 +255,7 @@ F1 25 패킷에는 세션 정보가 들어 있습니다: **모든 패킷 헤더�
 * **세션 인덱스** (`backend/state_mgmt/sessions.py`): 녹화 파일은 랩 번호로만 저장돼 한 파일에 여러 세션이 섞일 수 있어서(예: Catalunya `lap1.jsonl` = Practice 1 + Race 4개), 프레임마다 세션 UID를 읽어 `_sessions_index_v1.json`에 "세션 → 파일·줄 번호·랩 번호"를 기록합니다. 프레임 60개 미만의 짧은 세션은 목록에서 제외.
 * **세션 단위 리플레이**: `/api/replays`가 서킷별 `sessions`(이름, 종류, 랩 범위)를 돌려주고, 리플레이는 `ws ... &session=<UID>`로 **그 세션의 프레임만** 재생합니다. 다른 세션에서 남은 오래된 패킷도 걸러냅니다. 미리 불러오는 랩도 세션별로 따로 캐시(`_parsed_laps_cache_v3_<UID>.json`)하고, 랩 번호는 게임의 실제 랩 번호를 사용.
 * **라이브 모드**: 세션 UID가 바뀌면 랩 기록·기준 랩·무전 상태를 초기화(`StateManager._reset_session_state`).
-* **대시보드**: 상단에 `🏁 Race` / `Practice 1` / `Qualifying 3` 배지, 설정 화면에 "리플레이 세션" 선택.
+* **대시보드**: 상단에 `레이스` / `프랙티스 1` / `퀄리파잉 3` 배지, 설정 화면에 "리플레이 세션" 선택.
 * **세션별 무전 전략** (`StateManager.SESSION_RADIO_PLAN`):
 
 | 세션 | 무전 종류 | 코너 브레이킹 기준 |
@@ -268,7 +272,7 @@ F1 25 패킷에는 세션 정보가 들어 있습니다: **모든 패킷 헤더�
 
 ### 7. TV 오버레이 연동 (`project/overlay`, `backend/overlay_manager.py`)
 * 원본: [f1-25-tv-overlay](https://github.com/thenotrealuser/f1-25-tv-overlay) `9e9181d`, MIT. 코드는 수정 없이 포함(참고 이미지 `docs/referencias/*.png`는 MIT가 아니라 제외). 자세한 내용은 [overlay/UPSTREAM.md](overlay/UPSTREAM.md).
-* `OverlayManager`가 `node server.js --no-open`(UDP 20778, HTTP 8090)과 Electron 창(`janela/`, `OVERLAY_URL=http://127.0.0.1:8090/`)을 하위 프로세스로 실행·종료(Windows는 `taskkill /T`로 프로세스 트리 정리). 앱 종료 시 FastAPI shutdown 이벤트에서 함께 종료.
+* `OverlayManager`가 `server.js --no-open`(UDP 20778, HTTP 8090, Electron에 들어 있는 Node로 실행하고 Electron이 없으면 PC의 Node.js로 실행)과 Electron 창(`janela/`, `OVERLAY_URL=http://127.0.0.1:8090/`)을 하위 프로세스로 실행·종료(Windows는 `taskkill /T`로 프로세스 트리 정리). 앱 종료 시 FastAPI shutdown 이벤트에서 함께 종료.
 * 패킷 전달: 라이브는 `on_udp_packet_received`에서 원본 바이트를 20778로 그대로 전송, 리플레이는 `telemetry/encoder.py`가 녹화된 dict를 ctypes 구조체로 되돌려 바이너리로 전송(녹화 패킷 410개 왕복 시험 결과 원본과 100% 동일).
 * API: `GET /api/overlay/status`, `POST /api/overlay/start {"window": true}`, `POST /api/overlay/stop`. start는 라이브 UDP 수신기가 꺼져 있으면 함께 켬.
 * Electron 44는 `npm ci`만으로 실행 파일을 받지 않아서 `node_modules/electron/install.js`를 따로 실행(약 370MB). 실행 로그: `overlay/overlay-run.log`.
@@ -319,7 +323,7 @@ project/
 
 ### 요구 사양
 * **Python**: 3.10 이상
-* **Node.js**: 18.0 이상
+* **Node.js**: 18.0 이상 (웹 UI를 고치거나 오버레이 창을 설치할 때)
 
 ### 1. 백엔드 실행 (Backend)
 ```bash
@@ -330,7 +334,7 @@ C:\Users\jahjang\python\venv\Scripts\activate
 # 의존성 설치 (최초 1회)
 pip install -r ../requirements.txt
 
-# FastAPI 서버 구동 (포트 8080) — 서버가 뜨면 빌드된 웹 UI(http://localhost:8080)가 브라우저로 열림
+# FastAPI 서버 구동 (포트 8080) — 서버가 뜨면 분석 화면(http://localhost:8080)이 열리고, 그 창을 닫으면 서버도 끝남
 python main.py
 # Vite 개발 서버(5173)로 작업할 때는 브라우저 자동 열기 끄기
 python main.py --no-browser
