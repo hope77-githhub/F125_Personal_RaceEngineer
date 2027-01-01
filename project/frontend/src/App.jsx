@@ -9,6 +9,8 @@ import LapCompare from './LapCompare';
 import LiveDelta from './LiveDelta';
 import StintForecast from './StintForecast';
 import SupportNotice from './SupportNotice';
+import SoundNotice from './SoundNotice';
+import { reportBug } from './bugs';
 import GameNotice, { gameNotice } from './GameNotice';
 import { createStreamStore } from './streamStore';
 import { loadSetup, saveSetup } from './setupStore';
@@ -1298,6 +1300,7 @@ function Dashboard({ settings, setSettings, onExit }) {
         }
       } catch (err) {
         console.error('Failed to parse telemetry payload:', err);
+        reportBug('telemetry message', err);
       }
     };
 
@@ -1701,6 +1704,8 @@ function Dashboard({ settings, setSettings, onExit }) {
       </nav>
 
       {connected && !settings.useRawReplay && <GameNotice game={game} port={settings.port} language={dashLang} />}
+      {connected && !settings.useRawReplay && game && !game.live && <SupportNotice language={dashLang} bar />}
+      {settings.tts && <SoundNotice audio={getAudioContext} language={dashLang} />}
 
       {/* Band 1: Full-Bleed Dark Editorial Hero (hero-band-dark + product-ui-card-dark) */}
       {view === 'live' && (
@@ -3908,6 +3913,7 @@ class ErrorBoundary extends React.Component {
   }
   componentDidCatch(error, errorInfo) {
     this.setState({ hasError: true, error: error, errorInfo: errorInfo });
+    reportBug('screen', error, errorInfo.componentStack);
   }
   render() {
     if (this.state.hasError) {
@@ -3926,20 +3932,19 @@ class ErrorBoundary extends React.Component {
   }
 }
 
+// The app opens its page with ?start=live (backend/main.py LIVE_PAGE): straight to the analysis screen, LIVE, with the
+// choices of the last time. A reload or a later visit shows the start screen as before.
+const LAUNCHED = new URLSearchParams(window.location.search).get('start') === 'live';
+if (LAUNCHED) window.history.replaceState(null, '', window.location.pathname);
+
 export default function App() {
-  const [sessionActive, setSessionActive] = useState(false);
+  const [sessionActive, setSessionActive] = useState(LAUNCHED);
   const [settings, setSettings] = useState({
-    port: 20777,
-    tts: true,
-    units: 'metric',
-    updateRate: 60,
-    voice: 'redbull',
-    language: 'ko',
-    useRawReplay: true,
+    ...loadSetup(),
+    useRawReplay: false,
     replayCircuit: '',
     replaySession: '',
     replayLap: 'all',
-    replaySpeed: 2.0,
   });
 
   return (

@@ -76,6 +76,7 @@ app.whenReady().then(() => {
     console.log('Edit mode:', on ? 'ON (mouse active)' : 'off (click-through)');
   };
   setInterval(pollUi, 400);
+  win.webContents.on('render-process-gone', (_e, details) => console.error('Overlay page crashed:', details.reason));
   win.loadURL(overlayUrl);
   // Stay above the game. A borderless-fullscreen game puts its own window back on top whenever it is activated
   // (Alt+Tab back into it), which pushed this window behind it when it was raised only once at start. While the

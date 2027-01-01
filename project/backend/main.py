@@ -4,6 +4,7 @@ import time
 import json
 import re
 import os
+import socket
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,6 +23,9 @@ from overlay_manager import OverlayManager, _port_busy_tcp
 from telemetry.encoder import encode_packet
 import app_paths
 import support
+import app_window
+import bug_log
+from presence import Presence
 
 app = FastAPI()
 # Our own page is served by this server, so it needs no CORS. Only the Vite dev server is another origin.
@@ -139,6 +143,7 @@ _last_game_packet_at = 0.0
 _udp_error = None            # the UDP port we could not open (another program has it), None when it is open
 _other_format = None         # (UDP format, when) of the last packet in a format this app does not read
 _ui_port = 8080              # port of the web UI, set by run()
+LIVE_PAGE = "/?start=live"   # the page the app opens with: straight to the analysis screen (frontend App.jsx)
 RADIO_HINT_AFTER_S, RADIO_HINT_EVERY_S = 15.0, 600.0
 
 
@@ -483,6 +488,55 @@ def recordings_keep_endpoint(body: RecordingsBody):
 def support_endpoint():
     """The account number of the coffee support notice, "" for no notice (project/support.txt)."""
     return {"account": support.account()}
+
+
+# --------------------------------------------------------------------------- the app's window
+APP_ID = "f1-race-engineer"
+PORTS = range(8080, 8090)        # the first free one is used when none is chosen (--port)
+presence = Presence()
+_started_at = time.time()
+
+
+@app.get("/api/app")
+def app_endpoint():
+    """Tells a second start of the app that this one is running (run)."""
+    return {"app": APP_ID, "version": bug_log.VERSION, "up_s": round(time.time() - _started_at, 1)}
+
+
+@app.websocket("/ws/page")
+async def page_endpoint(websocket: WebSocket, id: str = ""):
+    """Every page of the app holds this connection while it is open (frontend/src/presence.js)."""
+    if not _own_page(websocket.headers):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    presence.came(id)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        presence.left(id)
+
+
+@app.post("/api/page/closed")
+def page_closed_endpoint(id: str = ""):
+    presence.said_goodbye(id)
+    return {}
+
+
+class BugBody(BaseModel):
+    where: str = ""
+    message: str = ""
+    stack: str = ""
+
+
+@app.post("/api/bug")
+def bug_endpoint(body: BugBody):
+    """An error in a page (frontend/src/bugs.js) goes to the bug log."""
+    logger.error(f"Web page ({body.where[:60]}): {body.message[:600]}\n{body.stack[:4000]}")
+    return {}
 
 
 @app.on_event("startup")
@@ -864,7 +918,6 @@ if os.path.exists(FRONTEND_DIST):
 
 def _open_browser_when_ready(server, url, timeout=30.0):
     """Open the web UI once *this* server is listening (never on a bind failure)."""
-    import webbrowser
     deadline = time.monotonic() + timeout
     while not server.started:
         if server.should_exit or time.monotonic() > deadline:
@@ -874,55 +927,90 @@ def _open_browser_when_ready(server, url, timeout=30.0):
         logger.warning(f"Web UI not built ({FRONTEND_DIST} missing): run `npm run build` in "
                        "project/frontend, or use `npm run dev` and open http://localhost:5173")
         return
-    try:
-        webbrowser.open(url)
-    except Exception as e:
-        logger.warning(f"Could not open a browser ({e}); open {url} yourself")
+    app_window.open_page(url)
 
 
-def _this_app_answers_on(port):
-    """True when the program on a TCP port is this app (it answers with its recordings status)."""
+def _running_app(port):
+    """What this app answers on a TCP port ({"app", "version", "up_s"}), None when another program has it. One that
+    is just starting has its port already and answers as soon as it is up."""
     import http.client
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request("GET", "/api/recordings")
-        return "recording_session" in json.loads(conn.getresponse().read())
+        conn.request("GET", "/api/app")
+        reply = json.loads(conn.getresponse().read())
+        return reply if isinstance(reply, dict) and reply.get("app") == APP_ID else None
     except (OSError, ValueError, http.client.HTTPException):
-        return False
+        return None
     finally:
         conn.close()
 
 
-def run(host="127.0.0.1", port=8080, open_browser=True):
-    """Start the API + web UI on one port and open the browser when it is up. Started again while it is already
-    running, it only opens the page of the running one.
+def _take_port(host, port):
+    """A socket that listens on the port, None when another program has it. It is taken before anything else starts,
+    so of two starts at the same moment one is the app and the other finds it."""
+    if _port_busy_tcp(port):
+        return None
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+        sock.bind((host, port))
+        sock.listen(128)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def _quit_when_closed(server):
+    """The page is the app's window: closed, the app ends, and with it the overlay, the radio and the recording
+    (the shutdown steps write what is still queued). See presence.py for what counts as closed."""
+    while not server.should_exit:
+        time.sleep(0.25)
+        if presence.should_quit(game_data_live()):
+            logger.info("The app's window was closed: ending the app")
+            server.should_exit = True
+    time.sleep(20)               # a shutdown step that hangs must not keep an invisible app running
+    os._exit(1)
+
+
+def run(host="127.0.0.1", port=None, open_browser=True):
+    """Start the API + web UI on one port and open the app's window, which ends the app when it is closed. Started
+    again while it is already running, it only opens the page of the running one.
     host: 127.0.0.1 = this PC only; 0.0.0.0 = every device on the network may open and control the app.
-    Set F1_NO_BROWSER=1 (or pass --no-browser) to skip opening the browser."""
+    port: None = the first free one of PORTS.
+    Set F1_NO_BROWSER=1 (or pass --no-browser) to open no window and run until Ctrl+C."""
     import threading
-    import webbrowser
     import uvicorn
     global _ui_port
-    _ui_port = port
-    url = f"http://localhost:{port}"
+    bug_log.start()
     open_browser = open_browser and os.environ.get("F1_NO_BROWSER", "").strip() not in ("1", "true", "yes")
-    if _port_busy_tcp(port):
-        if not _this_app_answers_on(port):
-            raise SystemExit(f"Port {port} is in use by another program. "
-                             f"Close that program, or start this app with --port {port + 1}.")
-        print(f"F1 AI Race Engineer is already running: {url}")
-        if open_browser:
-            webbrowser.open(url)
-        return
+    for _ui_port in ([port] if port else PORTS):
+        url = f"http://localhost:{_ui_port}"
+        sock = _take_port(host, _ui_port)
+        if sock:
+            break
+        running = _running_app(_ui_port)
+        if running:
+            print(f"F1 AI Race Engineer is already running: {url}")
+            if open_browser and running.get("up_s", 0) > 10:      # a second double-click while it starts: no 2nd window
+                app_window.open_page(url + LIVE_PAGE)
+            return
+    else:
+        raise SystemExit(f"Port {_ui_port} is in use by another program. Close that program, or start this app with "
+                         f"--port {_ui_port + 1}." if port else
+                         f"Ports {PORTS[0]} to {PORTS[-1]} are all in use by other programs. Close some and try again.")
     print("=" * 65)
     print("  F1 AI Race Engineer - Real-time Pit Wall Telemetry & Radio")
     print(f"  Web UI: {url}")
     print("  Listening for F1 UDP Telemetry on 20777")
     print("=" * 65)
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=_ui_port, log_level="info", timeout_graceful_shutdown=5))
+    bug_log.attach("uvicorn")
     if open_browser:
-        threading.Thread(target=_open_browser_when_ready, args=(server, url), daemon=True).start()
+        threading.Thread(target=_open_browser_when_ready, args=(server, url + LIVE_PAGE), daemon=True).start()
+        threading.Thread(target=_quit_when_closed, args=(server,), daemon=True).start()
     try:
-        server.run()
+        server.run(sockets=[sock])
     except KeyboardInterrupt:     # Ctrl+C: the server has already stopped cleanly
         pass
 
@@ -930,7 +1018,7 @@ def run(host="127.0.0.1", port=8080, open_browser=True):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="F1 AI Race Engineer server (API + web UI)")
-    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--port", type=int, help="default: the first free one from 8080 on")
     parser.add_argument("--host", default="127.0.0.1", help="0.0.0.0 lets other devices on the network in")
     parser.add_argument("--no-browser", action="store_true", help="don't open the web UI in a browser")
     args = parser.parse_args()

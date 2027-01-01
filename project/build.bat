@@ -2,6 +2,7 @@
 rem Builds build\F1RaceEngineer\F1RaceEngineer.exe with cx_Freeze (see setup.py).
 rem Uses the venv next to this repo (..\..\venv) when there is one, else "python" on PATH.
 rem Override with:  set F1_PYTHON=C:\path\to\python.exe
+rem "build.bat zip" also makes build\F1RaceEngineer.zip, the file to hand out (without your recordings and logs).
 setlocal
 cd /d "%~dp0"
 
@@ -21,7 +22,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-"%PY%" setup.py build_exe
+"%PY%" setup.py build_exe %*
 if errorlevel 1 (
     echo.
     echo Build failed.

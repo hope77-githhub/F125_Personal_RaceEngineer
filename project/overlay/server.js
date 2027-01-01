@@ -839,6 +839,11 @@ const server = http.createServer((req, res) => {
         : url === '/api/halo-layout' ? state.haloLayouts
         : url === '/api/offset' ? state.hudOffsets : state.hudScales) : { error: 'invalid action' }));
     });
+  } else if (req.method === 'POST' && url === '/api/error') {
+    // F1 AI Race Engineer: an error in the page is printed here, so the app finds it for its bug log
+    let body = '';
+    req.on('data', chunk => { if (body.length < 4000) body += chunk; });
+    req.on('end', () => { console.error('Page error: ' + body.slice(0, 4000)); res.writeHead(204); res.end(); });
   } else if (req.method === 'GET' && (url === '/theme-broadcast.css' || url === '/theme-broadcast.js')) {
     // F1 AI Race Engineer: broadcast theme (stylesheet + helper script)
     fs.readFile(path.join(__dirname, url.slice(1)), (err, data) => {

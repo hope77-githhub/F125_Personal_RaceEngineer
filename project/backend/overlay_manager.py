@@ -10,6 +10,7 @@ overlay transparently on top of the game (game must be in borderless / windowed-
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -105,7 +106,8 @@ def _kill_tree(proc):
     try:
         if IS_WIN:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                           creationflags=subprocess.CREATE_NO_WINDOW)      # the built app has no console of its own
         else:
             proc.terminate()
         proc.wait(timeout=5)
@@ -119,6 +121,7 @@ def _kill_tree(proc):
 class OverlayManager:
     WINDOW_SHORT_LIFE_S = 20.0   # a window that closes by itself sooner than this did not start properly ...
     WINDOW_TRIES = 3             # ... and after this many in a row it is not opened again until the switch is used
+    LOG_MAX = 1_000_000          # overlay-run.log starts again above this size
 
     def __init__(self, project_dir, udp_port=None, http_port=None):
         self.dir = os.path.join(project_dir, "overlay")
@@ -147,6 +150,7 @@ class OverlayManager:
         self._retry_at = 0.0
         self._window_started_at = 0.0
         self._window_failures = 0       # windows in a row that closed right after they opened
+        self._follow_log = None         # passes what the overlay prints on to the bug log (log_follower)
 
     def _load_enabled(self):
         try:
@@ -181,6 +185,27 @@ class OverlayManager:
             os.path.join(self.window_dir, "node_modules", "electron", "path.txt"))
 
     @property
+    def electron_exe(self):
+        """The Electron program in overlay/janela, None before it is installed."""
+        folder = os.path.join(self.window_dir, "node_modules", "electron")
+        try:
+            with open(os.path.join(folder, "path.txt"), encoding="utf-8") as f:
+                exe = os.path.join(folder, "dist", f.read().strip())
+        except OSError:
+            return None
+        return exe if os.path.isfile(exe) else None
+
+    @property
+    def can_run(self):
+        return bool(self.electron_exe or self.node)
+
+    def _server_command(self, *args):
+        """(command, environment) that runs the overlay server. Electron is a Node.js too, so the user of the built
+        app, which ships Electron, installs nothing; without Electron it takes Node.js."""
+        exe = self.electron_exe
+        return [exe or self.node, "server.js", *args], {"ELECTRON_RUN_AS_NODE": "1"} if exe else {}
+
+    @property
     def server_running(self):
         return self.server_proc is not None and self.server_proc.poll() is None
 
@@ -195,7 +220,11 @@ class OverlayManager:
     def _spawn(self, args, cwd, env_extra):
         env = os.environ.copy()
         env.update(env_extra)
-        log = open(self._log_path, "a", encoding="utf-8", errors="replace")
+        full = os.path.exists(self._log_path) and os.path.getsize(self._log_path) > self.LOG_MAX
+        log = open(self._log_path, "w" if full else "a", encoding="utf-8", errors="replace")
+        if self._follow_log is None:
+            self._follow_log = self.log_follower()
+            threading.Thread(target=self._follow_forever, name="overlay-log", daemon=True).start()
         log.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(args)}\n")
         log.flush()
         flags = 0
@@ -208,6 +237,36 @@ class OverlayManager:
             log.close()          # the program has its own handle
         self._job.add(proc)  # dies with this app, however it exits
         return proc
+
+    # ------------------------------------------------------------------ bug log
+    def log_follower(self):
+        """A function that sends what the overlay has printed since its last call to the app's own log, where a user
+        finds it (bug_log.py), and says when a part of the overlay ended by itself."""
+        at = [os.path.getsize(self._log_path) if os.path.exists(self._log_path) else 0]
+        reported = set()
+
+        def follow():
+            try:
+                with open(self._log_path, encoding="utf-8", errors="replace") as f:
+                    f.seek(0, os.SEEK_END)
+                    f.seek(min(at[0], f.tell()))
+                    text = f.read(20_000).strip()
+                    at[0] = f.tell()
+            except OSError:
+                text = ""
+            if text:
+                bad = re.search(r"error|exception|uncaught|fatal|crash", text, re.IGNORECASE)
+                logger.log(logging.ERROR if bad else logging.INFO, f"TV overlay printed:\n{text}")
+            proc = self.server_proc
+            if proc is not None and proc.poll() is not None and proc not in reported:
+                reported.add(proc)
+                logger.error(f"The TV overlay's server ended by itself (exit code {proc.poll()})")
+        return follow
+
+    def _follow_forever(self):
+        while True:
+            time.sleep(2.0)
+            self._follow_log()
 
     # ------------------------------------------------------------------ switch / auto-start
     def set_enabled(self, on):
@@ -281,7 +340,7 @@ class OverlayManager:
             return "off"
         if self.installing:
             return "installing"
-        if (not self.node or self._window_failures >= self.WINDOW_TRIES
+        if (not self.can_run or self._window_failures >= self.WINDOW_TRIES
                 or (self.last_error and not self.server_running)):
             return "error"
         if not self.electron_installed:
@@ -488,12 +547,12 @@ class OverlayManager:
             self.stop_demo()
             if mode not in ("race", "quali"):
                 return self.demo_status()
-            if not self.node:
+            if not self.can_run:
                 return {**self.demo_status(), "error": "Node.js not found"}
             if _port_busy_tcp(self.DEMO_HTTP_PORT):
                 return {**self.demo_status(), "error": f"Port {self.DEMO_HTTP_PORT} is already in use"}
-            args = [self.node, "server.js", "--demo", "--no-open"] + (["--quali"] if mode == "quali" else [])
-            self.demo_proc = self._spawn(args, self.dir, {"UDP_PORT": str(self.DEMO_UDP_PORT),
+            args, env = self._server_command("--demo", "--no-open", *(["--quali"] if mode == "quali" else []))
+            self.demo_proc = self._spawn(args, self.dir, {**env, "UDP_PORT": str(self.DEMO_UDP_PORT),
                                                           "HTTP_PORT": str(self.DEMO_HTTP_PORT), "NO_OPEN": "1"})
             for _ in range(30):
                 if _port_busy_tcp(self.DEMO_HTTP_PORT) or self.demo_proc.poll() is not None:
@@ -551,7 +610,7 @@ class OverlayManager:
     def start(self, window=True, halo=True):
         with self._lock:
             self.last_error = None
-            if not self.node:
+            if not self.can_run:
                 self.last_error = "Node.js not found - install Node.js 18+ (https://nodejs.org)"
                 return self.status()
             if not self.server_running:
@@ -564,9 +623,10 @@ class OverlayManager:
                 if _port_busy_udp(self.udp_port):
                     self.last_error = f"UDP port {self.udp_port} is already in use"
                     return self.status()
+                args, env = self._server_command("--no-open")
                 self.server_proc = self._spawn(
-                    [self.node, "server.js", "--no-open"], self.dir,
-                    {"UDP_PORT": str(self.udp_port), "HTTP_PORT": str(self.http_port), "NO_OPEN": "1"})
+                    args, self.dir,
+                    {**env, "UDP_PORT": str(self.udp_port), "HTTP_PORT": str(self.http_port), "NO_OPEN": "1"})
                 for _ in range(30):  # wait until the HTTP side answers
                     if _port_busy_tcp(self.http_port) or self.server_proc.poll() is not None:
                         break
@@ -589,7 +649,7 @@ class OverlayManager:
 
     def _start_window(self):
         self.window_proc = self._spawn(
-            [self.node, self.electron_cli, "."], self.window_dir,
+            [self.electron_exe, "."] if self.electron_exe else [self.node, self.electron_cli, "."], self.window_dir,
             {"OVERLAY_URL": f"http://127.0.0.1:{self.http_port}/"})
         self._window_started_at = time.time()
         logger.info("TV overlay window started")
@@ -607,6 +667,8 @@ class OverlayManager:
             _kill_tree(self.server_proc)
             self.window_proc = None
             self.server_proc = None
+            if self._follow_log:
+                self._follow_log()
             logger.info("TV overlay stopped")
             return self.status()
 

@@ -77,3 +77,84 @@ def test_switched_off_stays_off(overlay):
     overlay.set_enabled(False)
     play(overlay, 30, window_lives=1000)
     assert len(overlay.starts) == 1
+
+
+def install_electron(mgr):
+    """What npm ci and electron's install.js leave behind."""
+    folder = os.path.join(mgr.window_dir, "node_modules", "electron")
+    os.makedirs(os.path.join(folder, "dist"), exist_ok=True)
+    for name, text in (("cli.js", ""), ("path.txt", "electron.exe"), (os.path.join("dist", "electron.exe"), "")):
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(text)
+    return os.path.join(folder, "dist", "electron.exe")
+
+
+@pytest.fixture
+def spawned(monkeypatch, tmp_path):
+    """A manager whose programs are only noted: spawned.runs = [(command, extra environment)]."""
+    monkeypatch.setattr(overlay_manager.shutil, "which", lambda name: None)          # no Node.js on this PC
+    monkeypatch.setattr(overlay_manager, "_port_busy_udp", lambda port: False)
+    up = []
+    monkeypatch.setattr(overlay_manager, "_port_busy_tcp", lambda port: bool(up))
+    (tmp_path / "overlay" / "janela").mkdir(parents=True)
+    mgr = OverlayManager(str(tmp_path))
+    mgr.runs = []
+
+    def spawn(args, cwd, env):
+        mgr.runs.append((args, env))
+        up.append(1)
+        return Process()
+    monkeypatch.setattr(mgr, "_spawn", spawn)
+    monkeypatch.setattr(mgr, "set_ui", lambda key, value: True)
+    return mgr
+
+
+def test_the_overlay_needs_no_node_js_when_electron_is_there(spawned):
+    """Electron is a Node.js too (ELECTRON_RUN_AS_NODE): a user of the built app installs nothing."""
+    exe = install_electron(spawned)
+    assert spawned.state() != "error"
+    status = spawned.start()
+    (server, server_env), (window, window_env) = spawned.runs
+    assert server == [exe, "server.js", "--no-open"] and server_env["ELECTRON_RUN_AS_NODE"] == "1"
+    assert window == [exe, "."] and "ELECTRON_RUN_AS_NODE" not in window_env
+    assert status["error"] is None
+
+
+def test_without_electron_and_node_the_overlay_says_what_is_missing(spawned):
+    assert spawned.state() == "error"
+    assert "Node.js" in spawned.start()["error"] and spawned.runs == []
+
+
+def test_what_the_overlay_prints_is_in_the_bug_log(spawned, caplog):
+    logging.disable(logging.NOTSET)
+    try:
+        log = spawned._log_path
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("from an earlier run\n")
+        follow = spawned.log_follower()
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("Listening for UDP\n")
+        follow()
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("Page error: x is not defined\n    at render (overlay.html:980)\n")
+        follow()
+        follow()
+    finally:
+        logging.disable(logging.CRITICAL)
+    records = [(r.levelname, r.getMessage()) for r in caplog.records if "TV overlay" in r.getMessage()]
+    assert [level for level, _ in records] == ["INFO", "ERROR"]
+    assert "overlay.html:980" in records[1][1] and not any("earlier run" in text for _, text in records)
+
+
+def test_a_server_that_dies_is_reported(spawned, caplog):
+    logging.disable(logging.NOTSET)
+    try:
+        spawned.server_proc = Process()
+        follow = spawned.log_follower()
+        follow()
+        spawned.server_proc.running = False
+        follow()
+        follow()
+    finally:
+        logging.disable(logging.CRITICAL)
+    assert len([r for r in caplog.records if r.levelname == "ERROR" and "ended by itself" in r.getMessage()]) == 1

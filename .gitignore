@@ -13,3 +13,6 @@ project/backend/data/_recordings.json
 
 # account number of the coffee support notice (copy of support.example.txt)
 project/support.txt
+
+# bug log of a run from source (backend/bug_log.py)
+project/bug-log*.txt

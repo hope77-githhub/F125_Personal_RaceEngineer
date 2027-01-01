@@ -1313,6 +1313,17 @@
     return frames[0].s;
   }
 
+  // F1 AI Race Engineer: an error while drawing must not stop the HUD, but the app's bug log has to know it (once)
+  const reported = new Set();
+  function report(error) {
+    const text = String((error && error.stack) || error).slice(0, 4000);
+    if (reported.size >= 10 || reported.has(text)) return;
+    reported.add(text);
+    fetch('/api/error', { method: 'POST', body: text }).catch(() => {});
+  }
+  window.addEventListener('error', (e) => report(e.error || e.message));
+  window.addEventListener('unhandledrejection', (e) => report(e.reason));
+
   let frozen = null, sharedAt = 0;
   function connect() {
     const es = new EventSource('/events');
@@ -1338,7 +1349,7 @@
         if (last && s.sentAt <= last.t) frames.length = 0;      // the overlay server restarted: start again
         frames.push({ t: s.sentAt, s: view });
         while (frames.length > 8 || (frames.length > 2 && s.sentAt - frames[0].t > 1000)) frames.shift();
-      } catch (_) {}
+      } catch (error) { report(error); }
     };
     es.onerror = () => { setOn(root, 'live', false); frames.length = 0; };
   }
@@ -1357,7 +1368,7 @@
       // ?probe: what was just drawn and the newest frame received, for latency measurements (tools only)
       if (PROBE) window.__probe = { at: Date.now(), delay: smoothDelay, rpm: view.car && view.car.rpm, gear: view.car && view.car.gear,
         newestRpm: frames[frames.length - 1].s.car.rpm, newestAt: frames[frames.length - 1].t };
-    } catch (_) {}
+    } catch (error) { report(error); }
   }
   requestAnimationFrame(frame);
   connect();

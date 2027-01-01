@@ -1,4 +1,4 @@
-"""The account number of the coffee support notice on the start screen.
+"""The account number of the coffee support notice (frontend/src/SupportNotice.jsx).
 
 It is typed into project/support.txt (a copy of support.example.txt), on the line `account =`. That file stays out of
 the repository and out of the web bundle (frontend/dist is committed): the page asks for the number when it opens, so a

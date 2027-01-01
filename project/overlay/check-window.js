@@ -12,6 +12,7 @@ const calls = { moveTop: 0, onTop: [], showInactive: 0, hide: 0 };
 let minimized = false, visible = false;
 let ui = { edit: false, autofit: 0, onScreen: false };   // what the overlay server answers on /api/ui
 class Window {
+  constructor() { this.webContents = { on() {} }; }
   setAlwaysOnTop(flag, level) { calls.onTop.push([flag, level]); }
   setIgnoreMouseEvents() {}
   setFocusable() {}

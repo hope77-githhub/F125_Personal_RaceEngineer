@@ -2,19 +2,20 @@
 cx_Freeze build of F1 AI Race Engineer -> build/F1RaceEngineer/F1RaceEngineer.exe
 
     build.bat                      (double-click; uses the venv next to this repo)
+    build.bat zip                  (the same, and build/F1RaceEngineer.zip to hand out)
     python setup.py build_exe      (same thing, with any Python that has cx_Freeze + requirements.txt)
 
 The result is a standalone folder: Python, the server, the web UI, the engineer voice clips, the corner maps
-and the TV overlay (Node server + Electron window). The TV overlay still needs Node.js on PATH, as it does
-when run from source. Run F1RaceEngineer.exe: the server starts and the web UI opens in the browser; close the
-console window to quit.
+and the TV overlay (Node server + Electron window; Electron runs the server too, so the user needs no Node.js).
+Run F1RaceEngineer.exe: there is no console window, the server starts and the web UI opens in the browser. Closing that
+page quits the app. Messages and errors are in bug-log.txt beside the .exe (backend/bug_log.py).
 
 The folder layout beside the .exe mirrors project/ (backend/data, backend/circuit_data, docs/tracks,
 frontend/dist, overlay), see backend/app_paths.py.
 
 cx_Freeze deletes the whole build folder on every build. What the app wrote there (recordings and lap caches,
-the "keep recordings" setting, TV overlay switch / layouts / learned turn maps) is set aside first and put back
-afterwards, so rebuilding never loses it.
+the "keep recordings" setting, TV overlay switch / layouts / learned turn maps, bug logs) is set aside first and put
+back afterwards, so rebuilding never loses it. The zip is made in between, so it holds nothing of the builder.
 """
 import fnmatch
 import importlib.util
@@ -23,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.join(BASE_DIR, "backend")
@@ -31,6 +33,8 @@ for p in (BACKEND_DIR, BASE_DIR):   # the backend imports its packages as top-le
         sys.path.insert(0, p)
 
 from cx_Freeze import Executable, setup  # noqa: E402
+
+from bug_log import VERSION  # noqa: E402
 
 APP_NAME = "F1RaceEngineer"
 EXE_NAME = f"{APP_NAME}.exe"
@@ -42,6 +46,7 @@ RECORDING_FILE = re.compile(r"^(lap\d+\.jsonl|_parsed_laps_cache_v3_.+\.json|_re
 # What the running app writes into its own folder, carried over from the previous build
 # (relative to the build folder; the last part may be a glob).
 USER_DATA = [
+    "bug-log*.txt",
     "backend/data/_recordings.json",
     "backend/data/circuit_*",
     "docs/debug_payload.json",
@@ -130,6 +135,41 @@ def build_web_ui():
     subprocess.run([npm, "run", "build"], cwd=frontend, check=True)
 
 
+def install_overlay_window():
+    """Electron for the TV overlay goes into the build (~370 MB): otherwise every user would need Node.js and download
+    it on first use."""
+    window = _src("overlay", "janela")
+    electron = os.path.join(window, "node_modules", "electron")
+    if os.path.exists(os.path.join(electron, "path.txt")):
+        return
+    npm, node = shutil.which("npm.cmd") or shutil.which("npm"), shutil.which("node")
+    if not npm or not node:
+        print("! Node.js not found: this build ships the TV overlay without its window. Each user would have to install\n"
+              "  Node.js. Install Node.js 18+ here and build again.")
+        return
+    print("Installing the TV overlay window (Electron, ~370 MB, first time only)...")
+    subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=window, check=True)
+    if not os.path.exists(os.path.join(electron, "path.txt")):        # npm ci alone does not fetch the program
+        subprocess.run([node, os.path.join(electron, "install.js")], cwd=window, check=True)
+
+
+def build_info():
+    """One line for the bug log: which state of the code this build was made from."""
+    try:
+        out = subprocess.run(["git", "describe", "--always", "--dirty", "--abbrev=7"], cwd=BASE_DIR,
+                             capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        out = ""
+    return f"{'build ' + out if out else 'build of an unknown commit'}, {time.strftime('%Y-%m-%d')}"
+
+
+def make_zip():
+    """build/F1RaceEngineer.zip: the folder as a new user gets it. Call it before put_user_data_back()."""
+    build_dir, name = os.path.split(TARGET_DIR)
+    print("Zipping the build (a few minutes)...")
+    return shutil.make_archive(TARGET_DIR, "zip", root_dir=build_dir, base_dir=name)
+
+
 def set_user_data_aside():
     """Move what the previous build's app wrote out of the build folder, which cx_Freeze is about to wipe."""
     if os.path.isdir(KEEP_DIR):
@@ -185,9 +225,6 @@ def copy_overlay():
     dst = os.path.join(TARGET_DIR, "overlay")
     print(f"Copying the TV overlay to {dst} ...")
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*OVERLAY_SKIP), dirs_exist_ok=True)
-    if not os.path.exists(os.path.join(src, "janela", "node_modules", "electron", "path.txt")):
-        print("! Electron is not installed in overlay/janela: the app downloads it when the overlay is "
-              "switched ON (needs npm)")
 
 
 # ---------------------------------------------------------------------------------------------- cx_Freeze
@@ -200,7 +237,7 @@ APP_PACKAGES = ["telemetry", "state_mgmt", "circuit_data", "radio"]
 build_exe_options = {
     "build_exe": TARGET_DIR,
     "packages": packages_to_ship(),
-    "includes": ["app_paths", "overlay_manager", "support", "backend.main"],
+    "includes": ["app_paths", "app_window", "bug_log", "overlay_manager", "presence", "support", "backend.main"],
     "excludes": [
         "tkinter", "test", "unittest", "pytest", "_pytest", "IPython", "numpy", "pandas", "scipy",
         "matplotlib", "PIL", "torch", "torchvision", "torchaudio", "PyQt5", "PyQt6", "PySide6",
@@ -212,23 +249,33 @@ build_exe_options = {
 def run_setup():
     setup(
         name=APP_NAME,
-        version="1.0.0",
+        version=VERSION,
         description="F1 AI Race Engineer - Pit Wall Telemetry & Engineer Radio",
         options={"build_exe": build_exe_options},
-        executables=[Executable(script="run_app.py", target_name=EXE_NAME, base="console")],
+        # "gui": no console window
+        executables=[Executable(script="run_app.py", target_name=EXE_NAME, base="gui", icon=_src("app-icon.ico"))],
     )
 
+
+WITH_ZIP = "zip" in sys.argv[1:]
+if WITH_ZIP:
+    sys.argv.remove("zip")       # ours, not a command of cx_Freeze
 
 if any(cmd in sys.argv[1:] for cmd in ("build", "build_exe")):
     check_not_running()
     check_packages()
     build_web_ui()
+    install_overlay_window()
     build_exe_options["include_files"] = include_files()   # after the web UI build: its file names change
     set_user_data_aside()
     try:
         clean_target()
         run_setup()
         copy_overlay()
+        with open(os.path.join(TARGET_DIR, "build-info.txt"), "w", encoding="utf-8") as f:
+            f.write(build_info() + "\n")
+        if WITH_ZIP:
+            print(f"Ready to hand out: {make_zip()}")
     except BaseException:
         if os.path.isdir(KEEP_DIR):
             print(f"! Build failed. The previous build's app data is safe in {KEEP_DIR} "

@@ -41,6 +41,7 @@ def free_udp_port():
 @pytest.fixture(autouse=True)
 def quiet(monkeypatch):
     monkeypatch.setattr(main.overlay_manager, "on_game_packet", lambda live=False: None)
+    monkeypatch.setattr(main.bug_log, "start", lambda: None)
     for name, value in (("_last_game_packet_at", 0.0), ("_other_format", None), ("_udp_error", None),
                         ("udp_listener", None)):
         monkeypatch.setattr(main, name, value)
@@ -158,17 +159,71 @@ def program_on_a_port():
         srv.server_close()
 
 
-def test_starting_it_again_opens_the_running_app(monkeypatch, program_on_a_port):
-    opened = []
-    monkeypatch.setattr("webbrowser.open", opened.append)
+@pytest.fixture
+def opened(monkeypatch):
+    """The pages the app opens."""
+    urls = []
+    monkeypatch.setattr(main.app_window, "open_page", urls.append)
     monkeypatch.delenv("F1_NO_BROWSER", raising=False)
-    port = program_on_a_port({"keep": False, "recording_session": None, "total_mb": 0, "circuits": {}})
+    return urls
+
+
+def test_starting_it_again_opens_the_running_app(opened, program_on_a_port):
+    port = program_on_a_port({"app": main.APP_ID, "up_s": 300})
     main.run(port=port)                                          # returns at once instead of failing
-    assert opened == [f"http://localhost:{port}"]
+    assert opened == [f"http://localhost:{port}/?start=live"]
 
 
-def test_another_program_on_the_port_is_named_as_the_reason(monkeypatch, program_on_a_port):
-    monkeypatch.setattr("webbrowser.open", lambda url: pytest.fail("not our page"))
+def test_an_impatient_second_double_click_does_not_open_a_second_window(opened, program_on_a_port):
+    main.run(port=program_on_a_port({"app": main.APP_ID, "up_s": 2}))
+    assert opened == []
+
+
+def test_without_a_chosen_port_another_program_on_it_is_no_problem(monkeypatch, opened, program_on_a_port):
+    """A double-click cannot pass --port: the next free one is taken."""
+    taken, used = program_on_a_port({"hello": "world"}), []
+    monkeypatch.setattr(main, "PORTS", range(taken, taken + 10))
+    monkeypatch.setattr(uvicorn.Server, "run", lambda self, sockets: used.append(sockets[0].getsockname()[1]))
+    main.run()
+    assert taken < used[0] < taken + 10 and main._ui_port == used[0]
+
+
+def test_closing_the_page_ends_the_app_and_keeps_the_recording(monkeypatch, opened):
+    """The whole way: the page connects, says goodbye and leaves; the server stops and runs its shutdown steps."""
+    done = []
+    monkeypatch.setattr(main.presence, "RELOAD_S", 0.3)
+    monkeypatch.setattr(main.recorder, "close", lambda: done.append("recording written"))
+    for name in ("purge", "purge_in_background"):
+        monkeypatch.setattr(main.recordings, name, lambda: None)
+    monkeypatch.setattr(main, "ensure_udp_listener", lambda *a: None)
+    monkeypatch.setattr(main, "PORTS", [free_udp_port()])
+    thread = threading.Thread(target=main.run)
+    thread.start()
+    while not opened:
+        time.sleep(0.05)
+    port = main._ui_port
+    with connect(f"ws://127.0.0.1:{port}/ws/page?id=tab1"):
+        time.sleep(1.5)
+        assert thread.is_alive()
+        http.client.HTTPConnection("127.0.0.1", port).request("POST", "/api/page/closed?id=tab1")
+    thread.join(10)
+    assert not thread.is_alive() and done == ["recording written"]
+
+
+def test_an_error_in_a_page_reaches_the_bug_log(caplog, app_port):
+    logging.disable(logging.NOTSET)
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", app_port)
+        conn.request("POST", "/api/bug", json.dumps({"where": "dashboard", "message": "x is undefined", "stack": "at Lap" + "x" * 99999}),
+                     {"Content-Type": "application/json"})
+        assert conn.getresponse().status == 200
+    finally:
+        logging.disable(logging.CRITICAL)
+    record = [r for r in caplog.records if "x is undefined" in r.getMessage()][0]
+    assert record.levelno == logging.ERROR and "at Lap" in record.getMessage() and len(record.getMessage()) < 5000
+
+
+def test_another_program_on_the_port_is_named_as_the_reason(opened, program_on_a_port):
     port = program_on_a_port({"hello": "world"})
     with pytest.raises(SystemExit) as stop:
         main.run(port=port)

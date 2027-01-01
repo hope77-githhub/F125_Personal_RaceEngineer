@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { API } from './api';
 
-// The coffee support notice under the start button. The account number is typed into project/support.txt, which is
-// not in the repository; without it there is no notice. Korean screen only: the text and the bank are Korean.
+// The coffee support notice: under the start button, and on the dashboard (bar) as long as the game sends nothing, so
+// before and after driving, never during it. The account number is typed into project/support.txt, which is not in the
+// repository; without it there is no notice. Korean screen only: the text and the bank are Korean.
 
 // One press copies the digits (banking apps take them without the dashes). The clipboard API exists only on
 // localhost and https, so a page opened from another device (--host) copies the old way, through a text field.
@@ -25,7 +26,7 @@ async function copyText(text) {
 
 const LABEL = { idle: '복사', done: '복사했어요', failed: 'Ctrl+C로 복사' };
 
-export default function SupportNotice({ language }) {
+export default function SupportNotice({ language, bar = false }) {
   const [account, setAccount] = useState('');
   const [state, setState] = useState('idle');
   const numberRef = useRef(null);
@@ -47,7 +48,7 @@ export default function SupportNotice({ language }) {
   };
 
   return (
-    <aside className="support" aria-label="커피 후원">
+    <aside className={`support ${bar ? 'is-bar' : ''}`} aria-label="커피 후원">
       <p className="support-text">
         앱을 재밌게 사용해주셨다면
         <strong>커피 후원 부탁드립니다</strong>
