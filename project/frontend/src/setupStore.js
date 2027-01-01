@@ -13,6 +13,13 @@ const VALID = {
   replaySpeed: (v) => [1, 2, 4, 8].includes(v),
 };
 
+// the port field as it was typed -> the port, or null when that is not a whole number from 1 to 65535
+export function readPort(text) {
+  const typed = String(text == null ? '' : text).trim();
+  const port = /^\d+$/.test(typed) ? Number(typed) : NaN;
+  return VALID.port(port) ? port : null;
+}
+
 export function loadSetup() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { /* no storage, or not ours */ }

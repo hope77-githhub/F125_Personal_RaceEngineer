@@ -13,11 +13,12 @@ import SoundNotice from './SoundNotice';
 import WaitingForGame from './WaitingForGame';
 import Standings from './Standings';
 import LiveTrace from './LiveTrace';
-import { bareTime, driverName, word } from './words';
+import { bareTime, driverName, gapMs, gapText, plural, word } from './words';
+import { completeLaps, fmtDelta, parseTime, readLaps, scaleTop } from './lapMath';
 import { reportBug } from './bugs';
 import GameNotice, { gameNotice } from './GameNotice';
 import { createStreamStore } from './streamStore';
-import { loadSetup, saveSetup } from './setupStore';
+import { loadSetup, readPort, saveSetup } from './setupStore';
 import { labelSpots } from './mapLabels';
 import { API, WS_API } from './api';
 
@@ -35,7 +36,7 @@ const i18n = {
     sector3Start: "Sector 3",
     cornerAnalysis: "Corners",
     cornerTelemetryTitle: "Corner telemetry",
-    replayModeBadge: "REPLAY",
+    replayModeBadge: "Replay",
     switchLive: "Game detected · switch to LIVE",
     toLive: "Switch to LIVE",
     waitTitle: "Waiting for data",
@@ -542,7 +543,7 @@ function EngineerAskBox({ language, onAnswer }) {
           {busy ? '…' : language === 'ko' ? '질문' : 'Ask'}
         </button>
       </form>
-      {error && <div style={{ fontSize: '11px', color: '#ff8a8a', marginTop: '6px' }}>{error}</div>}
+      {error && <div role="alert" style={{ fontSize: '11px', color: '#ff8a8a', marginTop: '6px' }}>{error}</div>}
     </div>
   );
 }
@@ -560,9 +561,9 @@ function RadioTestConsole({
 
   const categories = [
     { id: 'all', label: 'ALL', count: manifestClips.length, color: '#0052FF' },
-    { id: 'traction', label: 'TRACTION', count: manifestClips.filter(c => c.category === 'traction').length, color: '#FF9500' },
+    { id: 'traction', label: 'TRACTION', count: manifestClips.filter(c => c.category === 'traction').length, color: '#FF9500', ink: '#0a0b0d' },      // white does not read on orange or green
     { id: 'tyre_deg', label: 'TYRE & BOX', count: manifestClips.filter(c => c.category === 'tyre_deg').length, color: '#AF52DE' },
-    { id: 'pace_delta', label: 'PACE DELTA', count: manifestClips.filter(c => c.category === 'pace_delta').length, color: '#34C759' },
+    { id: 'pace_delta', label: 'PACE DELTA', count: manifestClips.filter(c => c.category === 'pace_delta').length, color: '#34C759', ink: '#0a0b0d' },
     { id: 'rival_gap', label: 'RIVAL GAP', count: manifestClips.filter(c => c.category === 'rival_gap').length, color: '#5856D6' },
   ];
 
@@ -590,6 +591,7 @@ function RadioTestConsole({
           return (
             <button
               key={cat.id}
+              aria-pressed={isActive}
               onClick={() => setVoiceCategory(cat.id)}
               style={{
                 backgroundColor: isActive
@@ -597,7 +599,7 @@ function RadioTestConsole({
                   : isDarkMode
                   ? 'rgba(255, 255, 255, 0.08)'
                   : '#ffffff',
-                color: isActive ? '#ffffff' : isDarkMode ? '#cfd3dc' : '#374151',
+                color: isActive ? cat.ink || '#ffffff' : isDarkMode ? '#cfd3dc' : '#374151',
                 border: isActive
                   ? `1px solid ${cat.color}`
                   : isDarkMode
@@ -624,7 +626,7 @@ function RadioTestConsole({
                     : isDarkMode
                     ? 'rgba(255,255,255,0.12)'
                     : 'rgba(0,0,0,0.08)',
-                  color: isActive ? '#ffffff' : isDarkMode ? '#ffffff' : '#1f2937',
+                  color: isActive ? cat.ink || '#ffffff' : isDarkMode ? '#ffffff' : '#1f2937',
                   fontSize: '10px',
                   fontWeight: 700,
                   padding: '1px 6px',
@@ -1098,6 +1100,7 @@ function TvOverlayButton({ tv, language }) {
     <button
       onClick={tv.toggle}
       disabled={tv.offline}
+      aria-pressed={!!tv.st?.enabled && !tv.offline}
       className={`btn-secondary-light ${tv.st?.enabled && !tv.offline ? 'active' : ''}`}
       title={tv.state === 'error' && tv.st?.error ? `${tip}: ${tv.st.error}` : tip}
       style={bad ? { borderColor: 'var(--color-semantic-down)', color: 'var(--color-semantic-down)', opacity: 1 } : undefined}
@@ -1213,7 +1216,7 @@ function Dashboard({ settings, setSettings, onExit }) {
   // screen, so it is told which car that is: now, and again whenever the socket (re)connects.
   const wsRef = useRef(null);
   const focusId =
-    (data?.players?.find((p) => p.id === activePlayerId) || data?.players?.[0])?.id || null;
+    (data?.players?.find((p) => p.id === activePlayerId) || defaultPlayer)?.id || null;
   const focusRef = useRef(null);
   focusRef.current = focusId;
   useEffect(() => {
@@ -1298,12 +1301,16 @@ function Dashboard({ settings, setSettings, onExit }) {
             parsedData.players.find((p) => p.name && p.name.includes('(You)')) ||
             parsedData.players[0];
           if (you && you.lap_history && you.lap_history.length > 0) {
-            // Find the latest lap that has valid corners passed, or fallback to last lap
+            // The latest finished lap (not the lap the recording stopped in); before there is one, the latest
+            // lap that has corners passed, or the last lap
+            const done = completeLaps(you.lap_history, parsedData.circuit_environment?.track_length, you.sector_history);
             const validLaps = you.lap_history.filter(
               (l) => l.corners && l.corners.some((c) => c.passed && c.entry_speed !== '-')
             );
             const targetLap =
-              validLaps.length > 0
+              done.length > 0
+                ? done[done.length - 1].lap
+                : validLaps.length > 0
                 ? validLaps[validLaps.length - 1].lap
                 : you.lap_history[you.lap_history.length - 1].lap;
             hasAutoSelectedLapRef.current = true;
@@ -1354,16 +1361,21 @@ function Dashboard({ settings, setSettings, onExit }) {
   }
   const history = historyRef.current;
 
-  if (!data) {
+  // nothing to draw yet: no message, or one without a single car
+  if (!data || !data.players?.length) {
     const why = settings.useRawReplay ? null : gameNotice(game, settings.port, dashLang, true);
+    // The socket is down: the game's settings are not what is wrong. Nothing for the moment a (re)connect takes.
+    const hint = settings.useRawReplay ? t.waitReplayHint
+      : !connected ? (lost ? SETUP_TEXT[dashLang].gone : '')
+      : why ? why.join(' ') : t.waitLiveHint.replace('{port}', settings.port);
     return (
       <div
+        className="full-height"
         style={{
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
           alignItems: 'center',
-          height: '100vh',
           backgroundColor: 'var(--color-canvas)',
           color: 'var(--color-ink)',
           gap: '16px',
@@ -1375,9 +1387,11 @@ function Dashboard({ settings, setSettings, onExit }) {
         <h2 className="hero-heading" style={{ fontSize: '32px' }}>
           {t.waitTitle}
         </h2>
-        <p style={{ color: 'var(--color-body)', fontSize: '14px', margin: 0, maxWidth: '560px', textAlign: 'center' }}>
-          {settings.useRawReplay ? t.waitReplayHint : why ? why.join(' ') : t.waitLiveHint.replace('{port}', settings.port)}
-        </p>
+        {hint && (
+          <p style={{ color: 'var(--color-body)', fontSize: '14px', margin: 0, maxWidth: '560px', textAlign: 'center' }}>
+            {hint}
+          </p>
+        )}
         <div style={{ display: 'flex', gap: '8px' }}>
           {settings.useRawReplay && (
             <button className="btn-primary" onClick={() => setSettings({ ...settings, useRawReplay: false })}>
@@ -1401,7 +1415,7 @@ function Dashboard({ settings, setSettings, onExit }) {
     setup_analysis = null,
   } = data;
   const selectedPlayer =
-    players.find((p) => p.id === activePlayerId) || players[0];
+    players.find((p) => p.id === activePlayerId) || defaultPlayer;      // a car that left: back to the driver's own
   const {
     live_telemetry,
     car_setup,
@@ -1416,12 +1430,16 @@ function Dashboard({ settings, setSettings, onExit }) {
     live_corners = [],
   } = selectedPlayer;
 
+  // Which laps count (finished, valid, the best one): read once for the whole page (lapMath.js)
+  const lapBook = readLaps(lap_history, circuit_environment.track_length, sector_history);
+  const latestLap = lapBook.done.length > 0 ? lapBook.done[lapBook.done.length - 1].lap : lap_history[lap_history.length - 1];
+
   const isLiveLapSelected = selectedLapId === 'live' || lap_history.length === 0;   // lap 1: no finished lap to show yet
   const selectedLap =
     !isLiveLapSelected && lap_history.length > 0
-      ? lap_history.find((l) => String(l.lap) === String(selectedLapId)) ||
-        lap_history[lap_history.length - 1]
+      ? lap_history.find((l) => String(l.lap) === String(selectedLapId)) || latestLap
       : null;
+  const selectedLapRow = selectedLap ? lapBook.rows.find((r) => r.lap === selectedLap) : null;
 
   // Resolve active corner analysis list for the selected lap (or live lap)
   const resolveCornerList = () => {
@@ -1432,7 +1450,7 @@ function Dashboard({ settings, setSettings, onExit }) {
       return live_corners;
     }
     if (lap_history.length > 0) {
-      const lastCompleted = lap_history[lap_history.length - 1];
+      const lastCompleted = latestLap;
       if (lastCompleted.corners && lastCompleted.corners.length > 0) {
         return lastCompleted.corners;
       }
@@ -1586,9 +1604,20 @@ function Dashboard({ settings, setSettings, onExit }) {
   const cornerRival = comparisonMode === 'ahead' ? 'rival' : 'leader';   // whose numbers stand next to ours
   // LIVE, and the game has sent nothing since the app started: what the backend holds is a sample, not the driver's
   const waiting = !settings.useRawReplay && !!game && !game.seen;
+  const isRace = circuit_environment.session?.group === 'race';
+  // a replay plays one file per lap (lap3.jsonl): that is the lap on screen; else the lap picked on the setup screen
+  const replayLapNo = (/lap(\d+)/i.exec(data?.replay_info?.file || '') || [])[1] || (/^\d+$/.test(String(settings.replayLap)) ? String(settings.replayLap) : null);
   const degrees = settings.units === 'imperial' ? '°F' : '°C';
   const pct = (v) => (v === undefined || v === null || v === '-' ? '-' : `${v}%`);
   const metres = (v) => (v === undefined || v === null || v === '-' || v === '' ? '-' : `${Math.round(v)}m`);
+  const fmtGear = (v) => (v !== undefined && v !== '-' && v !== null ? (v === 0 ? 'N' : `G${v}`) : '-');
+  const fmtG = (v) => (v !== undefined && v !== '-' && v !== null ? `${v}G` : '-');
+  // a speed with its unit; a figure that is missing is a dash without one
+  const speedText = (v) => (fmtSpeedVal(v) === '-' ? '-' : `${fmtSpeedVal(v)} ${speedUnit}`);
+  // wear of the four tyres (RL, RR, FL, FR); null for one the game has not sent, or sent as something else than a number
+  const tyreWear = [0, 1, 2, 3].map((i) => (Number.isFinite(live_telemetry.tyre_wear?.[i]) ? live_telemetry.tyre_wear[i] : null));
+  // the live speed chart; its scale grows when the car goes past the usual top (a tow with DRS open)
+  const speedTrace = history.map((pt) => pt[`speed_${activePlayerId}`] ?? live_telemetry.speed ?? 0);
   const cornersSeen = activeCorners.some((c) => c.passed !== false && c.entry_speed !== '-');
   const lapName = isLiveLapSelected ? L(`${current_lap}랩 (주행 중)`, `lap ${current_lap} (live)`) : L(`${selectedLap?.lap}랩`, `lap ${selectedLap?.lap}`);
   const rivalName = comparisonMode === 'ahead' ? L('앞차', 'Ahead') : L('선두', 'Leader');
@@ -1596,45 +1625,25 @@ function Dashboard({ settings, setSettings, onExit }) {
     setSelectedPlayerId(driver.id);
     if (driver.lap_history && driver.lap_history.length > 0) {
       const hasSameLap = driver.lap_history.some((l) => String(l.lap) === String(selectedLapId));
-      if (!hasSameLap && selectedLapId !== 'live') setSelectedLapId(driver.lap_history[driver.lap_history.length - 1].lap);
+      const done = completeLaps(driver.lap_history, circuit_environment.track_length, driver.sector_history);
+      const latest = done.length > 0 ? done[done.length - 1] : driver.lap_history[driver.lap_history.length - 1];
+      if (!hasSameLap && selectedLapId !== 'live') setSelectedLapId(latest.lap);
     }
   };
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: view === 'live' && !waiting ? 'var(--color-surface-dark)' : 'var(--color-canvas)' }}>
+    <div className="full-min-height" style={{ backgroundColor: view === 'live' && !waiting ? 'var(--color-surface-dark)' : 'var(--color-canvas)' }}>
       {/* Top Navigation Bar (top-nav-light from DESIGN-coinbase.md) */}
-      <header className="cb-top-nav">
+      <header className="cb-top-nav dash-top">
         <div className="cb-top-nav-inner">
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
             <div className="cb-brand">
               <span className="cb-brand-mark">F1</span>
-              <span>Race Engineer</span>
+              <span className="cb-brand-name">Race Engineer</span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {settings.useRawReplay && (
-              <div
-                className="badge-pill"
-                style={{
-                  backgroundColor: 'rgba(0, 82, 255, 0.1)',
-                  color: 'var(--color-primary)',
-                  border: '1px solid rgba(0, 82, 255, 0.25)',
-                }}
-              >
-                <span>
-                  {t.replayModeBadge}:{' '}
-                  {data?.replay_info?.file ||
-                    (settings.replayLap === 'all' ? 'All Laps' : `Lap ${settings.replayLap}`)}
-                </span>
-                {data?.replay_info?.progress_pct !== undefined && (
-                  <span className="mono-num" style={{ fontSize: '11px' }}>
-                    {data.replay_info.progress_pct}%
-                  </span>
-                )}
-                <span className="mono-num">[{settings.replaySpeed || 2}x]</span>
-              </div>
-            )}
+          <div className="cb-top-actions">
             {settings.useRawReplay && tv.st && tv.st.live_game_age_s != null && tv.st.live_game_age_s < 5 && (
               <button
                 onClick={() => setSettings({ ...settings, useRawReplay: false })}
@@ -1652,18 +1661,31 @@ function Dashboard({ settings, setSettings, onExit }) {
               {L('무전', 'Radio')} {settings.tts ? 'ON' : 'OFF'}
             </button>
             <TvOverlayButton tv={tv} language={settings.language} />
+            {/* the one status of the bar: offline / replay (lap, how far into it, speed) / waiting / LIVE */}
             <div className={`badge-pill link-state ${!connected ? 'is-down' : settings.useRawReplay || !game || game.live ? 'is-up' : ''}`}>
-              {!connected ? L('연결 끊김', 'OFFLINE')
-                : settings.useRawReplay ? L('리플레이', 'REPLAY')
-                : game && !game.live ? L('게임 대기 중', 'WAITING FOR GAME') : 'LIVE'}
+              <span className="link-state-text" role="status">
+                {!connected ? L('연결 끊김', 'OFFLINE')
+                  : settings.useRawReplay ? t.replayModeBadge
+                  : game && !game.live ? L('게임 대기 중', 'WAITING FOR GAME') : 'LIVE'}
+              </span>
+              {connected && settings.useRawReplay && (
+                <span className="link-state-detail">
+                  {replayLapNo && <>· {L(`${replayLapNo}랩`, `Lap ${replayLapNo}`)}</>}
+                  {data?.replay_info?.progress_pct !== undefined && (
+                    <span className="mono-num">{replayLapNo ? '' : '· '}{Math.floor(data.replay_info.progress_pct)}%</span>
+                  )}
+                  <span>· <span className="mono-num">{settings.replaySpeed || 2}x</span></span>
+                </span>
+              )}
             </div>
             <button
               onClick={() => {
                 setView('live');
-                setTimeout(() => document.getElementById('gp-radio-console')?.scrollIntoView({ behavior: 'smooth' }), 60);
+                const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+                setTimeout(() => document.getElementById('gp-radio-console')?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth' }), 60);
               }}
               disabled={waiting}
-              className="btn-secondary-light"
+              className="btn-secondary-light top-radio-jump"
             >
               {/* lights up while the engineer speaks; always there, so nothing beside it moves */}
               <span className={`radio-dot ${isPlayingVoice ? 'is-on' : ''}`} />
@@ -1680,15 +1702,14 @@ function Dashboard({ settings, setSettings, onExit }) {
       </header>
 
       {/* Section tabs + session facts (track, session, weather): one topic on screen at a time */}
-      <nav className="dash-tabs" aria-label="Dashboard sections">
+      <nav className="dash-tabs" aria-label={L('대시보드 메뉴', 'Dashboard sections')}>
         <div className="dash-tabs-inner">
-          <div className="dash-tab-list" role="tablist">
+          <div className="dash-tab-list">
             {DASH_TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={view === tab.id}
+                aria-current={view === tab.id && !waiting ? 'page' : undefined}
                 disabled={waiting}
                 className={`dash-tab ${view === tab.id && !waiting ? 'active' : ''}`}
                 onClick={() => setView(tab.id)}
@@ -1718,8 +1739,8 @@ function Dashboard({ settings, setSettings, onExit }) {
               <span className="badge-pill">
                 {L('기온', 'Air')} <span className="mono-num">{circuit_environment.air_temp}{degrees}</span>
               </span>
-              {circuit_environment.total_laps > 0 && (
-                <span className="badge-pill">{L(`총 ${circuit_environment.total_laps}랩`, `${circuit_environment.total_laps} laps`)}</span>
+              {isRace && circuit_environment.total_laps > 0 && (
+                <span className="badge-pill">{L(`총 ${circuit_environment.total_laps}랩`, plural(circuit_environment.total_laps, 'lap'))}</span>
               )}
             </div>
           )}
@@ -1748,7 +1769,10 @@ function Dashboard({ settings, setSettings, onExit }) {
             </h1>
             <div className="live-facts">
               <span className="live-fact"><em>{L('순위', 'Position')}</em><strong className="mono-num">P{selectedPlayer.position}</strong></span>
-              <span className="live-fact"><em>{L('선두와 차이', 'To the leader')}</em><strong className="mono-num">{word(selectedPlayer.gap, dashLang)}</strong></span>
+              {/* the gap to the leader in a race; in practice and qualifying the gap to the fastest lap, once there is one */}
+              {(isRace || gapMs(selectedPlayer.gap) > 0) && (
+                <span className="live-fact"><em>{isRace ? L('선두와 차이', 'To the leader') : L('1위 기록과 차이', 'To the fastest lap')}</em><strong className="mono-num">{gapText(selectedPlayer.gap, dashLang)}</strong></span>
+              )}
               <span className="live-fact"><em>{L('타이어', 'Tyre')}</em><strong>{word(tyre_compound, dashLang)}</strong></span>
             </div>
           </div>
@@ -1756,6 +1780,7 @@ function Dashboard({ settings, setSettings, onExit }) {
           <LiveDelta
             points={current_telemetry}
             laps={lap_history}
+            sectors={sector_history}
             lap={current_lap}
             trackLength={circuit_environment.track_length}
             sectorStarts={{ s2: circuit_environment.sector2_start, s3: circuit_environment.sector3_start }}
@@ -1785,9 +1810,9 @@ function Dashboard({ settings, setSettings, onExit }) {
               <LiveTrace
                 title={L('속도', 'Speed')}
                 now={<span className="mono-num">{live_telemetry.speed} {speedUnit}</span>}
-                max={settings.units === 'imperial' ? 225 : 360}
+                max={scaleTop(settings.units === 'imperial' ? 225 : 360, speedTrace)}
                 marks={settings.units === 'imperial' ? [0, 75, 150, 225] : [0, 120, 240, 360]}
-                lines={[{ color: 'var(--color-primary-text)', values: history.map((pt) => pt[`speed_${activePlayerId}`] ?? live_telemetry.speed ?? 0) }]}
+                lines={[{ color: 'var(--color-primary-text)', values: speedTrace }]}
                 height={170}
               />
               <LiveTrace
@@ -1866,8 +1891,9 @@ function Dashboard({ settings, setSettings, onExit }) {
                   </div>
                 </div>
 
-                {/* Radio Message Speech Box */}
+                {/* Radio Message Speech Box: read out when the engineer says something, not for the strategy line that stands in it otherwise */}
                 <div
+                  aria-live={activeVoiceTranscript ? 'polite' : undefined}
                   style={{
                     backgroundColor: 'rgba(255, 255, 255, 0.04)',
                     border: '1px solid rgba(255, 255, 255, 0.08)',
@@ -1910,7 +1936,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                 <details className="dash-voice-test">
                   <summary>
                     <span>{t.radioTestConsole}</span>
-                    <span className="dash-voice-test-count">{L(`클립 ${manifestClips.length}개`, `${manifestClips.length} clips`)}</span>
+                    <span className="dash-voice-test-count">{L(`클립 ${manifestClips.length}개`, plural(manifestClips.length, 'clip'))}</span>
                   </summary>
 
                   <RadioTestConsole
@@ -1938,13 +1964,14 @@ function Dashboard({ settings, setSettings, onExit }) {
               <div className="card-header">
                 <h2 className="card-title">{driverName(name, dashLang)} · {L('랩 기록', 'Laps')}</h2>
                 {lap_history.length > 0 && (
-                  <span className="card-count">{L(`${lap_history.length}랩`, `${lap_history.length} ${lap_history.length === 1 ? 'lap' : 'laps'}`)}</span>
+                  <span className="card-count">{L(`${lap_history.length}랩`, plural(lap_history.length, 'lap'))}</span>
                 )}
               </div>
 
               <LapSummary
                 laps={lap_history}
                 sectors={sector_history}
+                trackLength={circuit_environment.track_length}
                 language={dashLang}
                 selectedLap={isLiveLapSelected ? null : selectedLap?.lap}
                 onSelectLap={setSelectedLapId}
@@ -1976,11 +2003,15 @@ function Dashboard({ settings, setSettings, onExit }) {
                   </div>
                 </button>
 
-                {lap_history.map((lap) => {
+                {lap_history.map((lap, lapIdx) => {
                   const isSelected = !isLiveLapSelected && String(selectedLap?.lap) === String(lap.lap);
-                  const isBest = String(lap.delta).includes('Best');
-                  const isFaster = String(lap.delta).startsWith('-') || isBest;
+                  const row = lapBook.rows[lapIdx];
+                  const isBest = row === lapBook.best;
+                  const gapToBest = row.done && lapBook.best && !isBest ? row.ms - lapBook.best.ms : null;   // none for an unfinished lap
+                  const isFaster = isBest || gapToBest < 0;
                   const cornerCount = (lap.corners || []).filter((c) => c.passed).length;
+                  const sectorTimes = [lap.sector1, lap.sector2, lap.sector3];
+                  const hasSectors = sectorTimes.every((v) => typeof v === 'string' && parseTime(v) > 0);      // not "-", not missing
 
                   return (
                     <button
@@ -2016,24 +2047,26 @@ function Dashboard({ settings, setSettings, onExit }) {
                             {isBest && (
                               <span className="tag-good">{L('베스트', 'Best')}</span>
                             )}
+                            {!row.done && <span className="tag-muted">{L('미완주', 'Unfinished')}</span>}
+                            {row.done && !row.valid && <span className="tag-muted">{L('무효', 'Invalid')}</span>}
                           </div>
                           <div className="lap-row-note">
-                            {lap.sector1 && lap.sector1 !== '-'
+                            {hasSectors
                               ? `S1 ${lap.sector1} · S2 ${lap.sector2} · S3 ${lap.sector3}`
-                              : L(`코너 ${cornerCount}개`, `${cornerCount} corners`)}
+                              : L(`코너 ${cornerCount}개`, plural(cornerCount, 'corner'))}
                           </div>
                         </div>
                       </div>
 
                       <div style={{ textAlign: 'right' }}>
                         <div className="mono-num" style={{ fontSize: '16px', fontWeight: 600 }}>
-                          {lap.time}
+                          {row.done ? lap.time : '—'}
                         </div>
                         <div
                           className={isFaster ? 'text-up' : 'text-down'}
                           style={{ fontSize: '12px' }}
                         >
-                          {bareTime(lap.delta)}
+                          {isBest ? '0.000s' : gapToBest != null ? `${fmtDelta(gapToBest)}s` : ''}
                         </div>
                       </div>
                     </button>
@@ -2055,20 +2088,22 @@ function Dashboard({ settings, setSettings, onExit }) {
                     <h3 className="card-subtitle">{t.cornerTelemetryTitle}</h3>
                     <div className="corner-cards-note">
                       {isLiveLapSelected
-                        ? L(`${current_lap}랩 (주행 중) · 코너 ${activeCorners.length}개`, `Lap ${current_lap} (live) · ${activeCorners.length} corners`)
-                        : L(`${selectedLap?.lap}랩 (${selectedLap?.time}) · 코너 ${activeCorners.length}개`, `Lap ${selectedLap?.lap} (${selectedLap?.time}) · ${activeCorners.length} corners`)}
+                        ? L(`${current_lap}랩 (주행 중) · 코너 ${activeCorners.length}개`, `Lap ${current_lap} (live) · ${plural(activeCorners.length, 'corner')}`)
+                        : L(`${selectedLap?.lap}랩 (${selectedLapRow?.done ? selectedLap.time : '미완주'}) · 코너 ${activeCorners.length}개`, `Lap ${selectedLap?.lap} (${selectedLapRow?.done ? selectedLap.time : 'unfinished'}) · ${plural(activeCorners.length, 'corner')}`)}
                       {selectedLap?.tyre_wear_consumed != null && ` · ${L('타이어 마모', 'tyre wear')} ${selectedLap.tyre_wear_consumed}%`}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                     <button
                       onClick={() => setComparisonMode('ahead')}
+                      aria-pressed={comparisonMode === 'ahead'}
                       className={`btn-secondary-light ${comparisonMode === 'ahead' ? 'active' : ''}`}
                     >
                       {t.vsAhead}
                     </button>
                     <button
                       onClick={() => setComparisonMode('leader')}
+                      aria-pressed={comparisonMode === 'leader'}
                       className={`btn-secondary-light ${comparisonMode === 'leader' ? 'active' : ''}`}
                     >
                       {t.vsLeader}
@@ -2130,7 +2165,8 @@ function Dashboard({ settings, setSettings, onExit }) {
                           >
                             {/* Top Row: Turn Name, Direction, Zone, Delta */}
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                              {/* the keyboard's way to pick the corner; its click reaches the card like any other */}
+                              <button type="button" aria-pressed={isCornerSelected} className="plain-button" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                 <span
                                   className="asset-icon-circular"
                                   style={{
@@ -2142,8 +2178,8 @@ function Dashboard({ settings, setSettings, onExit }) {
                                 >
                                   T{c.turn || idx + 1}
                                 </span>
-                                <div>
-                                  <div style={{ fontWeight: 600, fontSize: '15px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{ display: 'block' }}>
+                                  <span style={{ fontWeight: 600, fontSize: '15px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                     <span>{c.name}</span>
                                     <span
                                       className="badge-pill"
@@ -2151,12 +2187,12 @@ function Dashboard({ settings, setSettings, onExit }) {
                                     >
                                       {dirName(c.direction)}
                                     </span>
-                                  </div>
-                                  <div className="mono-num" style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
+                                  </span>
+                                  <span className="mono-num" style={{ display: 'block', fontSize: '11px', color: 'var(--color-muted)' }}>
                                     {c.nom_entry_dist || c.entry_dist}m → {c.nom_apex_dist || c.apex_dist}m → {c.nom_exit_dist || c.exit_dist}m
-                                  </div>
-                                </div>
-                              </div>
+                                  </span>
+                                </span>
+                              </button>
 
                               {compTimeDiff && (
                                 <span
@@ -2186,7 +2222,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                                   {L('진입', 'Entry')} ({metres(c.entry_dist)})
                                 </div>
                                 <div className="mono-num" style={{ fontSize: '15px', fontWeight: 600, marginTop: '2px' }}>
-                                  {fmtSpeedVal(c.entry_speed)} {speedUnit} · G{c.entry_gear}
+                                  {speedText(c.entry_speed)} · {fmtGear(c.entry_gear)}
                                 </div>
                                 <div className="mono-num" style={{ fontSize: '11px', color: 'var(--color-body)' }}>
                                   {L('스로틀', 'Throttle')} {pct(c.entry_throttle)} · {L('브레이크', 'Brake')} {pct(c.entry_brake)}
@@ -2198,10 +2234,10 @@ function Dashboard({ settings, setSettings, onExit }) {
                                   {L('에이펙스', 'Apex')} ({metres(c.apex_dist)})
                                 </div>
                                 <div className="mono-num" style={{ fontSize: '15px', fontWeight: 600, marginTop: '2px', color: 'var(--color-primary)' }}>
-                                  {fmtSpeedVal(c.apex_speed)} {speedUnit} · G{c.apex_gear}
+                                  {speedText(c.apex_speed)} · {fmtGear(c.apex_gear)}
                                 </div>
                                 <div className="mono-num" style={{ fontSize: '11px', color: 'var(--color-body)' }}>
-                                  {L('스로틀', 'Throttle')} {pct(c.apex_throttle)} · {rivalName} {fmtSpeedVal(compApexSpeed)} {speedUnit}
+                                  {L('스로틀', 'Throttle')} {pct(c.apex_throttle)}{speedText(compApexSpeed) !== '-' && ` · ${rivalName} ${speedText(compApexSpeed)}`}
                                 </div>
                               </div>
 
@@ -2210,7 +2246,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                                   {L('탈출', 'Exit')} ({metres(c.exit_dist)})
                                 </div>
                                 <div className="mono-num" style={{ fontSize: '15px', fontWeight: 600, marginTop: '2px' }}>
-                                  {fmtSpeedVal(c.exit_speed)} {speedUnit} · G{c.exit_gear}
+                                  {speedText(c.exit_speed)} · {fmtGear(c.exit_gear)}
                                 </div>
                                 <div className="mono-num" style={{ fontSize: '11px', color: 'var(--color-body)' }}>
                                   {L('스로틀', 'Throttle')} {pct(c.exit_throttle)} · {L('브레이크', 'Brake')} {pct(c.exit_brake)}
@@ -2222,13 +2258,13 @@ function Dashboard({ settings, setSettings, onExit }) {
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--color-body)', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
                               <span className="mono-num">
                                 {L('브레이킹', 'Brake pt')} <strong>{metres(c.brake_point)}</strong>
-                                {compBrakePt ? ` (${rivalName} ${compBrakePt}m)` : ''}
+                                {compBrakePt && compBrakePt !== '-' ? ` (${rivalName} ${compBrakePt}m)` : ''}
                               </span>
                               <span className="mono-num">
                                 {L('스로틀 시작', 'Throttle on')} <strong>{metres(c.throttle_on_dist)}</strong>
                               </span>
                               <span className="mono-num">
-                                {L('최대 횡G', 'Peak lateral')} <strong>{c.max_g_lat}G</strong>
+                                {L('최대 횡G', 'Peak lateral')} <strong>{fmtG(c.max_g_lat)}</strong>
                               </span>
                             </div>
 
@@ -2399,10 +2435,10 @@ function Dashboard({ settings, setSettings, onExit }) {
                 <h3 className="card-subtitle" style={{ marginBottom: '10px' }}>{L('타이어 마모', 'Tyre wear')}</h3>
                 <div className="grid-2" style={{ gap: '10px' }}>
                   {[
-                    { label: L('앞 왼쪽 (FL)', 'Front Left (FL)'), val: live_telemetry.tyre_wear[2] ?? live_telemetry.tyre_wear[0] },
-                    { label: L('앞 오른쪽 (FR)', 'Front Right (FR)'), val: live_telemetry.tyre_wear[3] ?? live_telemetry.tyre_wear[1] },
-                    { label: L('뒤 왼쪽 (RL)', 'Rear Left (RL)'), val: live_telemetry.tyre_wear[0] },
-                    { label: L('뒤 오른쪽 (RR)', 'Rear Right (RR)'), val: live_telemetry.tyre_wear[1] },
+                    { label: L('앞 왼쪽 (FL)', 'Front Left (FL)'), val: tyreWear[2] ?? tyreWear[0] },
+                    { label: L('앞 오른쪽 (FR)', 'Front Right (FR)'), val: tyreWear[3] ?? tyreWear[1] },
+                    { label: L('뒤 왼쪽 (RL)', 'Rear Left (RL)'), val: tyreWear[0] },
+                    { label: L('뒤 오른쪽 (RR)', 'Rear Right (RR)'), val: tyreWear[1] },
                   ].map((tItem, idx) => (
                     <div
                       key={idx}
@@ -2416,7 +2452,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', marginBottom: '6px' }}>
                         <span style={{ color: 'var(--color-body)' }}>{tItem.label}</span>
                         <span className={tItem.val > 40 ? 'text-down' : 'mono-num'}>
-                          {tItem.val}%
+                          {tItem.val == null ? '—' : `${tItem.val}%`}
                         </span>
                       </div>
                       <div
@@ -2429,7 +2465,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                       >
                         <div
                           style={{
-                            width: `${Math.min(100, tItem.val)}%`,
+                            width: `${Math.min(100, tItem.val ?? 0)}%`,
                             height: '100%',
                             backgroundColor:
                               tItem.val > 40
@@ -2450,7 +2486,12 @@ function Dashboard({ settings, setSettings, onExit }) {
           {/* Practice only: setup analysis vs the fastest car of the session */}
           {view === 'car' && setup_analysis && (
             <div style={{ marginTop: '24px' }}>
-              <SetupAnalysisCard data={setup_analysis} language={settings.language || 'ko'} />
+              <SetupAnalysisCard
+                data={setup_analysis}
+                language={settings.language || 'ko'}
+                speedUnit={speedUnit}
+                speedFactor={settings.units === 'imperial' ? 0.621371 : 1}
+              />
             </div>
           )}
         </div>
@@ -2464,6 +2505,7 @@ function Dashboard({ settings, setSettings, onExit }) {
           <div className="card" style={{ marginBottom: '24px' }}>
             <LapCompare
               laps={lap_history}
+              sectors={sector_history}
               selectedLap={selectedLap}
               currentLap={current_lap}
               trackLength={circuit_environment.track_length}
@@ -2481,6 +2523,7 @@ function Dashboard({ settings, setSettings, onExit }) {
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
                   onClick={() => setSelectedLapId('live')}
+                  aria-pressed={isLiveLapSelected}
                   className={`btn-secondary-light ${isLiveLapSelected ? 'active' : ''}`}
                 >
                   {L(`${current_lap}랩 (주행 중)`, `Lap ${current_lap} (live)`)}
@@ -2491,6 +2534,7 @@ function Dashboard({ settings, setSettings, onExit }) {
                     <button
                       key={`ca-pill-${l.lap}`}
                       onClick={() => setSelectedLapId(l.lap)}
+                      aria-pressed={isActive}
                       className={`btn-secondary-light ${isActive ? 'active' : ''}`}
                     >
                       {L(`${l.lap}랩`, `Lap ${l.lap}`)}
@@ -2547,14 +2591,6 @@ function Dashboard({ settings, setSettings, onExit }) {
                       {activeCorners.map((c, i) => {
                         const fmtPct = (v) =>
                           v !== undefined && v !== '-' && v !== null ? `${v}%` : '-';
-                        const fmtGear = (v) =>
-                          v !== undefined && v !== '-' && v !== null
-                            ? v === 0
-                              ? 'N'
-                              : `G${v}`
-                            : '-';
-                        const fmtG = (v) =>
-                          v !== undefined && v !== '-' && v !== null ? `${v}G` : '-';
 
                         const compTimeDiff =
                           comparisonMode === 'ahead'
@@ -2571,7 +2607,8 @@ function Dashboard({ settings, setSettings, onExit }) {
                             style={{ opacity: c.passed === false && !c.is_reference ? 0.55 : 1 }}
                           >
                             <td style={{ textAlign: 'left', paddingLeft: '14px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              {/* the keyboard's way to pick the corner; its click reaches the row like any other */}
+                              <button type="button" aria-pressed={isRowSelected} className="plain-button" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                                 <span
                                   className="asset-icon-circular"
                                   style={{
@@ -2587,13 +2624,13 @@ function Dashboard({ settings, setSettings, onExit }) {
                                 >
                                   T{c.turn || i + 1}
                                 </span>
-                                <div>
-                                  <div style={{ fontWeight: 600 }}>{c.name}</div>
-                                  <div style={{ fontSize: '11px', color: 'var(--color-muted)' }}>
+                                <span style={{ display: 'block' }}>
+                                  <span className="corner-name" style={{ display: 'block', fontWeight: 600 }}>{c.name}</span>
+                                  <span style={{ display: 'block', fontSize: '11px', color: 'var(--color-muted)' }}>
                                     {dirName(c.direction)} · {c.nom_apex_dist || c.apex_dist}m
-                                  </div>
-                                </div>
-                              </div>
+                                  </span>
+                                </span>
+                              </button>
                             </td>
 
                             {/* ENTRY */}
@@ -2667,16 +2704,20 @@ function Dashboard({ settings, setSettings, onExit }) {
                         <div key={key}>
                           <div className="corner-detail-label">{label}</div>
                           <div className="corner-detail-value">
-                            <span className="mono-num">{fmtSpeedVal(selectedCornerDetail[key])}</span> {speedUnit}
-                            <span className="corner-detail-rival">
-                              {rivalName} <span className="mono-num">{fmtSpeedVal(selectedCornerDetail[`${cornerRival}_${key}`])}</span>
-                            </span>
+                            <span className="mono-num">{fmtSpeedVal(selectedCornerDetail[key])}</span>{fmtSpeedVal(selectedCornerDetail[key]) !== '-' && ` ${speedUnit}`}
+                            {fmtSpeedVal(selectedCornerDetail[`${cornerRival}_${key}`]) !== '-' && (
+                              <span className="corner-detail-rival">
+                                {rivalName} <span className="mono-num">{fmtSpeedVal(selectedCornerDetail[`${cornerRival}_${key}`])}</span>
+                              </span>
+                            )}
                           </div>
                         </div>
                       ))}
                       <div>
                         <div className="corner-detail-label">{L('최대 횡G', 'Peak lateral')}</div>
-                        <div className="corner-detail-value"><span className="mono-num">{selectedCornerDetail.max_g_lat}</span> G</div>
+                        <div className="corner-detail-value">
+                          {fmtG(selectedCornerDetail.max_g_lat) === '-' ? <span className="mono-num">-</span> : <><span className="mono-num">{selectedCornerDetail.max_g_lat}</span> G</>}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2794,6 +2835,10 @@ function Dashboard({ settings, setSettings, onExit }) {
                             onClick={() => setSelectedMapPoint(idx)}
                             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedMapPoint(idx); } }}
                           >
+                            {/* what a finger hits: the dots alone are a few pixels wide on a phone */}
+                            {apexPt && apexPt.x !== undefined && (
+                              <circle cx={mapX(apexPt.x)} cy={mapZ(apexPt.z)} r="18" fill="transparent" />
+                            )}
                             {entryPt && entryPt.x !== undefined && (
                               <circle
                                 cx={mapX(entryPt.x)}
@@ -2863,14 +2908,14 @@ function Dashboard({ settings, setSettings, onExit }) {
                       <div className="map-detail">
                         <h3 className="card-subtitle">{selectedCornerDetail.name} ({dirName(selectedCornerDetail.direction)})</h3>
                         <div className="map-detail-note">
-                          {lapName} · {L('브레이킹', 'Brake')} {metres(selectedCornerDetail.brake_point)} · {L('최대 횡G', 'Peak')} {selectedCornerDetail.max_g_lat}G
+                          {lapName} · {L('브레이킹', 'Brake')} {metres(selectedCornerDetail.brake_point)} · {L('최대 횡G', 'Peak')} {fmtG(selectedCornerDetail.max_g_lat)}
                         </div>
                         <div className="map-detail-phases">
                           {[['entry', L('진입', 'Entry')], ['apex', L('에이펙스', 'Apex')], ['exit', L('탈출', 'Exit')]].map(([key, label]) => (
                             <div key={key}>
                               <div className="live-box-label"><i className={`map-key is-${key}`} />{label}</div>
                               <div className="map-detail-speed">
-                                <span className="mono-num">{fmtSpeedVal(selectedCornerDetail[`${key}_speed`])}</span> {speedUnit}
+                                <span className="mono-num">{fmtSpeedVal(selectedCornerDetail[`${key}_speed`])}</span>{fmtSpeedVal(selectedCornerDetail[`${key}_speed`]) !== '-' && ` ${speedUnit}`}
                                 <span className="map-detail-gear">{L('기어', 'gear')} {selectedCornerDetail[`${key}_gear`] ?? '-'}</span>
                               </div>
                               <div className="map-detail-note">
@@ -2899,12 +2944,14 @@ function Dashboard({ settings, setSettings, onExit }) {
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button
                     onClick={() => setComparisonMode('ahead')}
+                    aria-pressed={comparisonMode === 'ahead'}
                     className={`btn-secondary-light ${comparisonMode === 'ahead' ? 'active' : ''}`}
                   >
                     {t.vsAhead}
                   </button>
                   <button
                     onClick={() => setComparisonMode('leader')}
+                    aria-pressed={comparisonMode === 'leader'}
                     className={`btn-secondary-light ${comparisonMode === 'leader' ? 'active' : ''}`}
                   >
                     {t.vsLeader}
@@ -3119,7 +3166,7 @@ const SETUP_TEXT = {
     circuit: '서킷', session: '세션', lap: '랩', allLaps: '전체 랩', speed: '배속',
     sessions: '세션', laps: '랩',
     radio: '엔지니어 무전', radioSub: '랩 분석과 전략을 음성으로',
-    soon: '준비 중',
+    soon: '준비 중', help: '도움말',
     overlay: 'TV 오버레이', overlaySub: '게임 화면 위 중계 그래픽',
     overlayHelp: '게임을 창 모드(전체 화면)로 실행해야 보여요. Ctrl+Alt+H 표시/숨김 · Ctrl+Alt+E 배치 편집',
     tv: {
@@ -3143,7 +3190,7 @@ const SETUP_TEXT = {
     circuit: 'Circuit', session: 'Session', lap: 'Lap', allLaps: 'All laps', speed: 'Speed',
     sessions: 'sessions', laps: 'laps',
     radio: 'Engineer radio', radioSub: 'Lap review and strategy by voice',
-    soon: 'coming soon',
+    soon: 'coming soon', help: 'Help',
     overlay: 'TV overlay', overlaySub: 'Broadcast graphics over the game',
     overlayHelp: 'The game must run in windowed (fullscreen) mode. Ctrl+Alt+H show/hide · Ctrl+Alt+E edit layout',
     tv: {
@@ -3163,7 +3210,8 @@ const SETUP_TEXT = {
 function SetupPage({ onStart }) {
   const [page, setPage] = useState('setup');   // 'setup' | 'qa' (QA tab: TV overlay check)
   const [saved] = useState(loadSetup);          // the choices of the last time
-  const [port, setPort] = useState(saved.port);
+  const [portText, setPortText] = useState(String(saved.port));   // as typed; `port` is null while that is not a port
+  const port = readPort(portText);
   const [cornerMapOpen, setCornerMapOpen] = useState(false);
   const [tts, setTts] = useState(saved.tts);
   const tv = useTvOverlay();
@@ -3242,15 +3290,16 @@ function SetupPage({ onStart }) {
   const tvOn = !!tv.st?.enabled;
   const tvStatus = tv.offline ? s.tv.offline : tvOn ? s.tv[tv.state] : null;
   const tvDot = TV_DOT[tv.state] || '#f5a623';
+  const canStart = useRawReplay || port != null;      // a replay does not listen on the port
   const start = () =>
     onStart({
-      port: port >= 1 && port <= 65535 ? port : saved.port,      // an empty field: the port of the last time
+      port: port ?? saved.port,      // only a replay starts with an unusable field: the port of the last time
       tts, units, updateRate, voice, language,
       useRawReplay, replayCircuit, replaySession, replayLap, replaySpeed,
     });
 
   return (
-    <div style={{ minHeight: '100vh', backgroundColor: 'var(--color-canvas)' }}>
+    <div className="full-min-height" style={{ backgroundColor: 'var(--color-canvas)' }}>
       <header className="cb-top-nav">
         <div className="cb-top-nav-inner">
           <div className="cb-brand">
@@ -3261,6 +3310,7 @@ function SetupPage({ onStart }) {
             <button
               type="button"
               onClick={() => setPage('setup')}
+              aria-current={page === 'setup' ? 'page' : undefined}
               className={`btn-secondary-light ${page === 'setup' ? 'active' : ''}`}
             >
               {s.navStart}
@@ -3268,6 +3318,7 @@ function SetupPage({ onStart }) {
             <button
               type="button"
               onClick={() => setPage('qa')}
+              aria-current={page === 'qa' ? 'page' : undefined}
               className={`btn-secondary-light ${page === 'qa' ? 'active' : ''}`}
             >
               {s.navQa}
@@ -3277,7 +3328,7 @@ function SetupPage({ onStart }) {
             </button>
           </div>
           <Segmented
-            label="Language"
+            label={language === 'ko' ? '언어' : 'Language'}
             value={language}
             onChange={setLanguage}
             options={[['ko', '한국어'], ['en', 'EN']]}
@@ -3292,11 +3343,10 @@ function SetupPage({ onStart }) {
         <h1 className="setup-title">{s.heading}</h1>
         {tv.offline && <div className="waiting-problem" role="alert">{s.gone}</div>}
 
-        <div className="mode-pick" role="radiogroup" aria-label={s.heading}>
+        <div className="mode-pick" role="group" aria-label={s.heading}>
           <button
             type="button"
-            role="radio"
-            aria-checked={!useRawReplay}
+            aria-pressed={!useRawReplay}
             className={`mode-card ${!useRawReplay ? 'is-on' : ''}`}
             onClick={() => setUseRawReplay(false)}
           >
@@ -3305,8 +3355,7 @@ function SetupPage({ onStart }) {
           </button>
           <button
             type="button"
-            role="radio"
-            aria-checked={useRawReplay}
+            aria-pressed={useRawReplay}
             disabled={!hasReplays}
             className={`mode-card ${useRawReplay ? 'is-on' : ''}`}
             onClick={() => setUseRawReplay(true)}
@@ -3324,9 +3373,13 @@ function SetupPage({ onStart }) {
                 <label className="field">
                   <span>{s.port}</span>
                   <input
-                    type="number"
-                    value={port}
-                    onChange={(e) => setPort(Number(e.target.value))}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
+                    value={portText}
+                    onChange={(e) => setPortText(e.target.value)}
+                    aria-invalid={port == null}
                     className="cb-input mono-num"
                   />
                 </label>
@@ -3373,7 +3426,7 @@ function SetupPage({ onStart }) {
                       {circuitSessions.map((x) => (
                         <option key={x.uid} value={x.uid}>
                           {x.label}
-                          {x.laps && x.laps.length > 0 ? ` · ${x.laps.length} ${s.laps}` : ''}
+                          {x.laps && x.laps.length > 0 ? ` · ${language === 'en' ? plural(x.laps.length, 'lap') : `${x.laps.length} ${s.laps}`}` : ''}
                         </option>
                       ))}
                     </select>
@@ -3386,7 +3439,7 @@ function SetupPage({ onStart }) {
                   <select value={replayLap} onChange={(e) => setReplayLap(e.target.value)} className="cb-select">
                     <option value="all">{s.allLaps}</option>
                     {lapChoices.map((l) => (
-                      <option key={l} value={String(l)}>Lap {l}</option>
+                      <option key={l} value={String(l)}>{language === 'ko' ? `${l}랩` : `Lap ${l}`}</option>
                     ))}
                   </select>
                 </label>
@@ -3427,7 +3480,7 @@ function SetupPage({ onStart }) {
 
           <div className="setup-row">
             <div className="setup-row-text">
-              <div className="setup-row-name">{s.overlay}<Help text={s.overlayHelp} /></div>
+              <div className="setup-row-name">{s.overlay}<Help text={s.overlayHelp} label={s.help} /></div>
               <div className="setup-row-sub">
                 {tvStatus ? (
                   <>
@@ -3448,7 +3501,7 @@ function SetupPage({ onStart }) {
           {rec && (
             <div className="setup-row">
               <div className="setup-row-text">
-                <div className="setup-row-name">{s.rec}<Help text={s.recHelp} /></div>
+                <div className="setup-row-name">{s.rec}<Help text={s.recHelp} label={s.help} /></div>
                 <div className="setup-row-sub">{rec.keep ? s.recOn : s.recOff}</div>
               </div>
               <span className="setup-row-meta mono-num">{rec.total_mb} MB</span>
@@ -3469,7 +3522,7 @@ function SetupPage({ onStart }) {
           </div>
         </section>
 
-        <button type="button" onClick={start} className="btn-pill-cta setup-start">
+        <button type="button" onClick={start} disabled={!canStart} className="btn-pill-cta setup-start">
           {useRawReplay ? s.startReplay : s.startLive}
         </button>
 

@@ -159,25 +159,125 @@ export function liveDelta(currentPoints, ref, refLapMs) {
   return { ms, d: last.d, predicted: refLapMs > 0 ? refLapMs + ms : null, progress: (last.d - ref.d0) / Math.max(1, ref.d1 - ref.d0) };
 }
 
+// the values of a list that are numbers ([] for no list): Math.max(...[]) is -Infinity, and one "-" makes it NaN
+export const numbersOf = (list) => (Array.isArray(list) ? list.filter(Number.isFinite) : []);
+
+// The top of a chart's scale: the usual one, or, when the trace goes past it, its peak rounded up to the next `step`.
+export function scaleTop(usual, values, step = 20) {
+  const seen = numbersOf(values);
+  const peak = seen.length ? Math.max(...seen) : 0;
+  return peak > usual ? Math.ceil(peak / step) * step : usual;
+}
+
 export const fmtDelta = (ms, digits = 3) => `${ms > 0 ? '+' : ms < 0 ? '−' : '±'}${(Math.abs(ms) / 1000).toFixed(digits)}`;
 
 // A lap can be compared only if its trace runs from the line to the line. The lap during which the app was
 // started (or the game was connected) has a time but only part of a trace.
+const extents = new WeakMap();   // trace -> [first, last] distance: a finished trace does not change, and this is asked on every draw
+function extentOf(pts) {
+  let e = extents.get(pts);
+  if (!e || e[2] !== pts.length) {
+    let lo = Infinity, hi = -Infinity;
+    for (const p of pts) { if (p.distance_m < lo) lo = p.distance_m; if (p.distance_m > hi) hi = p.distance_m; }
+    e = [lo, hi, pts.length];
+    extents.set(pts, e);
+  }
+  return e;
+}
+
 export function coversLap(lap, trackLen) {
   const pts = lap && lap.telemetry_points;
   if (!lap || !(lap.time_ms > 0) || !pts || pts.length < 30) return false;
-  let lo = Infinity, hi = -Infinity;
-  for (const p of pts) { if (p.distance_m < lo) lo = p.distance_m; if (p.distance_m > hi) hi = p.distance_m; }
+  const [lo, hi] = extentOf(pts);
   return lo < 200 && (!(trackLen > 0) || hi > trackLen - 200);
 }
 
-export function bestLapOf(laps, trackLen) {
+// ---- Which laps count. One reading for every view (summary, pace chart, lap list, the lap a view opens on,
+// the comparison): a lap list also holds the lap the recording stopped in, which has only the lap clock at that
+// moment (e.g. 0:18.0), and laps the game deleted for track limits.
+//
+// `sectors` is the game's own sector table of the car (sector_history: one row per timed lap, { lap,
+// lap_time_ms, sector1_ms..sector3_ms, valid }). A replayed lap carries its sector times itself; a lap driven
+// live does not, and is looked up there.
+
+export const lapMs = (lap) => (lap && lap.time_ms > 0 ? lap.time_ms : parseTime(lap && lap.time));
+
+const gameRow = (lap, sectors) => (sectors || []).find((h) => String(h.lap) === String(lap.lap));
+
+// A lap that counts in the lap times: all three sectors of it were timed (by its own record, or in the game's
+// table), or its trace runs from line to line.
+export function isCompleteLap(lap, trackLen, sectors) {
+  if (!lap) return false;
+  const ms = lapMs(lap);
+  if (!(ms > 0)) return false;
+  const s = [lap.sector1, lap.sector2, lap.sector3].map(parseTime);
+  if (s.every((v) => v > 0) && Math.abs(s[0] + s[1] + s[2] - ms) < 100) return true;
+  const h = gameRow(lap, sectors);
+  // the row must be this lap and not one with the same number (a restarted session): the lap time says so
+  if (h && h.sector1_ms > 0 && h.sector2_ms > 0 && h.sector3_ms > 0 && !(h.lap_time_ms > 0 && Math.abs(h.lap_time_ms - ms) >= 100)) return true;
+  return trackLen > 0 && coversLap({ ...lap, time_ms: ms }, trackLen);   // without the track length a trace cannot say where the lap ended
+}
+
+// false for a lap the game deleted (track limits): it has a time, and is never the best lap
+export function isValidLap(lap, sectors) {
+  if (!lap || (lap.flags && lap.flags.invalid)) return false;
+  const h = gameRow(lap, sectors);
+  return !(h && h.valid === false);
+}
+
+// Every lap of the list, read once: { lap: the record, n, done, valid, ms (0 for an unfinished lap), s: the
+// three sector times in ms (0 = not timed) }, the finished ones (`done`) and the best of them (`best`: the
+// fastest lap that is finished and valid, or null).
+export function readLaps(laps, trackLen, sectors) {
+  const rows = (laps || []).map((lap) => {
+    const done = isCompleteLap(lap, trackLen, sectors);
+    const own = [lap.sector1, lap.sector2, lap.sector3].map(parseTime);
+    const h = own.every((v) => v > 0) ? null : gameRow(lap, sectors);
+    const s = h ? [h.sector1_ms, h.sector2_ms, h.sector3_ms].map((v) => (v > 0 ? v : 0)) : own;
+    return { lap, n: lap.lap, done, valid: isValidLap(lap, sectors), ms: done ? lapMs(lap) : 0, s };
+  });
+  const done = rows.filter((r) => r.done);
   let best = null;
+  for (const r of done) if (r.valid && (!best || r.ms < best.ms)) best = r;
+  return { rows, done, best };
+}
+
+export const completeLaps = (laps, trackLen, sectors) => readLaps(laps, trackLen, sectors).done.map((r) => r.lap);
+
+const CLEAN_FACTOR = 1.05;   // a lap more than 5 % off the best (lap 1, pit laps, a spin) is left out of the pace figures
+
+// The figures of the lap summary, from finished laps only: null until there is one. rows: { lap: the lap
+// number, ms, s, valid }. `best` is the fastest valid lap; while every finished lap is one the game deleted, the
+// fastest of those, so a driver with a time on the lap list is not told to finish a lap first.
+export function summariseLaps(laps, sectors, trackLen) {
+  const read = readLaps(laps, trackLen, sectors);
+  const top = read.best || read.done.reduce((a, r) => (!a || r.ms < a.ms ? r : a), null);
+  if (!top) return null;
+  const rows = read.done.map((r) => ({ lap: r.n, ms: r.ms, s: r.s, valid: r.valid }));
+  const best = rows.find((r) => r.lap === top.n);
+  const last = rows[rows.length - 1];
+  const clean = rows.filter((r) => r.ms <= best.ms * CLEAN_FACTOR);
+  const avg = clean.reduce((t, r) => t + r.ms, 0) / clean.length;
+  const sd = clean.length > 1 ? Math.sqrt(clean.reduce((t, r) => t + (r.ms - avg) ** 2, 0) / (clean.length - 1)) : null;
+  const counted = read.best ? rows.filter((r) => r.valid) : rows;
+  const bestSectors = [0, 1, 2].map((k) => {
+    const v = counted.map((r) => r.s[k]).filter((x) => x > 0);
+    return v.length ? Math.min(...v) : null;
+  });
+  const theo = bestSectors.every(Boolean) ? bestSectors[0] + bestSectors[1] + bestSectors[2] : null;
+  return { rows, best, last, clean, avg, sd, theo };
+}
+
+// the reference of the live delta and the comparison: the fastest valid lap whose trace covers the lap; while
+// there is no valid one, the fastest lap whose trace does (as in summariseLaps)
+export function bestLapOf(laps, trackLen, sectors) {
+  let best = null, any = null;
   for (const lap of laps || []) {
     if (!coversLap(lap, trackLen)) continue;
-    if (!best || lap.time_ms < best.time_ms) best = lap;
+    if (!any || lap.time_ms < any.time_ms) any = lap;
+    if (isValidLap(lap, sectors) && (!best || lap.time_ms < best.time_ms)) best = lap;
   }
-  return best;
+  return best || any;
 }
 
 // two laps as timelines of the same kind (see lapTimeline): both exact, or both estimated from speed

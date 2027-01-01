@@ -14,9 +14,9 @@ const T = {
     ranking: 'FP 순위',
     speeds: '속도 비교 (나 − 기준 차)',
     topSpeed: '최고 속도',
-    slow: '저속 코너 (<120 km/h)',
-    medium: '중속 코너 (120~200)',
-    fast: '고속 코너 (200+)',
+    slow: (a, b, u) => `저속 코너 (<${a} ${u})`,
+    medium: (a, b) => `중속 코너 (${a}~${b})`,
+    fast: (a, b) => `고속 코너 (${b}+)`,
     apex: '에이펙스',
     exit: '탈출',
     corners: (n) => `${n}개`,
@@ -38,9 +38,9 @@ const T = {
     ranking: 'FP ranking',
     speeds: 'Speed comparison (you − reference)',
     topSpeed: 'Top speed',
-    slow: 'Slow corners (<120 km/h)',
-    medium: 'Medium corners (120-200)',
-    fast: 'Fast corners (200+)',
+    slow: (a, b, u) => `Slow corners (<${a} ${u})`,
+    medium: (a, b) => `Medium corners (${a}-${b})`,
+    fast: (a, b) => `Fast corners (${b}+)`,
     apex: 'Apex',
     exit: 'Exit',
     corners: (n) => `${n}`,
@@ -59,7 +59,7 @@ const STATUS_COLOR = {
   change: 'var(--color-primary)',
   ok: 'var(--color-up-text)',
   wait: 'var(--color-muted)',
-  note: '#b7791f',
+  note: '#8a5a00',
 };
 
 const tile = {
@@ -73,9 +73,13 @@ const small = { fontSize: '11px', color: 'var(--color-muted)', fontWeight: 600 }
 const signed = (v, digits = 1) => (v == null ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(digits)}`);
 const tone = (v) => (v == null ? undefined : v < 0 ? 'text-down' : v > 0 ? 'text-up' : undefined);
 
-export default function SetupAnalysisCard({ data, language = 'ko' }) {
+// The backend's figures are km/h; speedFactor turns them into the unit of the dashboard (speedUnit).
+export default function SetupAnalysisCard({ data, language = 'ko', speedUnit = 'km/h', speedFactor = 1 }) {
   const t = T[language] || T.en;
   const L = (x) => (x ? x[language] || x.en : '');
+  const k = speedFactor;
+  const spd = (v) => (v == null || k === 1 ? v : Math.round(v * k));      // a speed
+  const diff = (v) => (v == null ? v : v * k);                            // a difference between two speeds
   if (!data) return null;
   const { you, reference: ref, metrics, items = [], changes = [], ranking = [] } = data;
   const top = ranking.slice(0, 5);
@@ -127,8 +131,8 @@ export default function SetupAnalysisCard({ data, language = 'ko' }) {
                 <div style={tile}>
                   <div style={small}>{t.topSpeed}</div>
                   <div style={{ fontSize: '14px' }}>
-                    <span className="mono-num">{metrics.vmax[0]} / {metrics.vmax[1]} km/h</span>{' '}
-                    <strong className={`mono-num ${tone(metrics.vmax[2])}`}>({signed(metrics.vmax[2], 0)})</strong>
+                    <span className="mono-num">{spd(metrics.vmax[0])} / {spd(metrics.vmax[1])} {speedUnit}</span>{' '}
+                    <strong className={`mono-num ${tone(metrics.vmax[2])}`}>({signed(diff(metrics.vmax[2]), 0)})</strong>
                   </div>
                   {metrics.brake_m != null && (
                     <>
@@ -138,15 +142,15 @@ export default function SetupAnalysisCard({ data, language = 'ko' }) {
                   )}
                 </div>
                 <div style={tile}>
-                  {['slow', 'medium', 'fast'].map((k) => {
-                    const c = metrics.classes[k];
+                  {['slow', 'medium', 'fast'].map((key) => {
+                    const c = metrics.classes[key];
                     return (
-                      <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', padding: '2px 0' }}>
-                        <span style={{ color: 'var(--color-body)' }}>{t[k]} · {t.corners(c.n)}</span>
+                      <div key={key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', padding: '2px 0' }}>
+                        <span style={{ color: 'var(--color-body)' }}>{t[key](spd(120), spd(200), speedUnit)} · {t.corners(c.n)}</span>
                         {c.n ? (
                           <span className="mono-num">
-                            {t.apex} <strong className={tone(c.apex)}>{signed(c.apex)}</strong> · {t.exit}{' '}
-                            <strong className={tone(c.exit)}>{signed(c.exit)}</strong>
+                            {t.apex} <strong className={tone(c.apex)}>{signed(diff(c.apex))}</strong> · {t.exit}{' '}
+                            <strong className={tone(c.exit)}>{signed(diff(c.exit))}</strong>
                           </span>
                         ) : (
                           <span style={{ color: 'var(--color-muted)' }}>-</span>

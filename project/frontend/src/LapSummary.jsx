@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { fmtDelta, summariseLaps } from './lapMath';
 import { useWidth } from './useWidth';
 
 // Lap summary for the lap analysis tab: the numbers a driver asks for after a run (best, last, average pace,
 // theoretical best, consistency) and the pace lap by lap. Everything is worked out from the lap history the
 // backend already sends ({ lap, time: "1:38.675", sector1..3 }) and the game's own sector table; nothing here is
-// estimated.
+// estimated. Which laps count (finished ones; a deleted lap is never the best) is decided in lapMath.js.
 
 const TEXT = {
   ko: {
@@ -41,31 +42,7 @@ export function msToLapTime(ms) {
   return `${m}:${s.toFixed(3).padStart(6, '0')}`;
 }
 
-const CLEAN_FACTOR = 1.05;   // a lap more than 5 % off the best (lap 1, pit laps, a spin) is left out of the pace figures
-
-// A replayed lap carries its own sector times; a lap driven live does not, so those come from the sector table the
-// game sends (`sectors`: one row per lap).
-export function summariseLaps(laps, sectors) {
-  const rows = (laps || [])
-    .map((l) => {
-      const own = [l.sector1, l.sector2, l.sector3].map(lapTimeToMs);
-      const game = own.every(Boolean) ? null : (sectors || []).find((h) => h.lap === l.lap);
-      return { lap: l.lap, ms: lapTimeToMs(l.time), s: game ? [game.sector1_ms, game.sector2_ms, game.sector3_ms] : own };
-    })
-    .filter((r) => r.ms);
-  if (!rows.length) return null;
-  const best = rows.reduce((a, b) => (b.ms < a.ms ? b : a));
-  const last = rows[rows.length - 1];
-  const clean = rows.filter((r) => r.ms <= best.ms * CLEAN_FACTOR);
-  const avg = clean.reduce((t, r) => t + r.ms, 0) / clean.length;
-  const sd = clean.length > 1 ? Math.sqrt(clean.reduce((t, r) => t + (r.ms - avg) ** 2, 0) / (clean.length - 1)) : null;
-  const bestSectors = [0, 1, 2].map((k) => {
-    const v = rows.map((r) => r.s[k]).filter(Boolean);
-    return v.length ? Math.min(...v) : null;
-  });
-  const theo = bestSectors.every(Boolean) ? bestSectors[0] + bestSectors[1] + bestSectors[2] : null;
-  return { rows, best, last, clean, avg, sd, theo };
-}
+export { summariseLaps };
 
 function Tile({ label, value, note, tone }) {
   return (
@@ -88,12 +65,14 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
   const top = Math.max(...clean.map((r) => r.ms), best.ms + 500);
   const span = Math.max(600, (top - best.ms) * 1.15);
   const x = (i) => (rows.length === 1 ? L + (W - L - R) / 2 : L + (i * (W - L - R)) / (rows.length - 1));
-  const y = (ms) => H - B - Math.min(1, (ms - best.ms) / span) * (H - T - B);
+  const y = (ms) => H - B - Math.min(1, Math.max(0, ms - best.ms) / span) * (H - T - B);
   const off = (r) => r.ms - best.ms > span;
   const ticks = [0, 0.5, 1].map((k) => best.ms + span * k);
   const path = rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r.ms).toFixed(1)}`).join(' ');
   const step = rows.length > 1 ? (W - L - R) / (rows.length - 1) : W - L - R;
   const everyN = Math.ceil(rows.length / 14);
+  // the last lap always has its number; a regular one that would run into it is left out
+  const labelled = (i) => i === rows.length - 1 || (i % everyN === 0 && x(rows.length - 1) - x(i) >= 22);
   const h = hover != null ? rows[hover] : null;
   return (
     <div className="lap-pace">
@@ -115,7 +94,7 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
             const isBest = r === best, isSel = String(selectedLap) === String(r.lap), isOff = off(r);
             return (
               <g key={r.lap}>
-                {(i % everyN === 0 || i === rows.length - 1) && (
+                {labelled(i) && (
                   <text x={x(i)} y={H - 8} textAnchor="middle" className="lap-pace-axis">{r.lap}</text>
                 )}
                 {hover === i && <line x1={x(i)} x2={x(i)} y1={T} y2={H - B} className="lap-pace-cross" />}
@@ -142,7 +121,7 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
             <strong>{t.lapN(h.lap)}</strong>
             <span className="mono-num">{msToLapTime(h.ms)}</span>
             <span className="mono-num">
-              {h === best ? t.bestTag : off(h) ? t.off(((h.ms - best.ms) / 1000).toFixed(1)) : `+${((h.ms - best.ms) / 1000).toFixed(3)}`}
+              {h === best ? t.bestTag : off(h) ? t.off(((h.ms - best.ms) / 1000).toFixed(1)) : fmtDelta(h.ms - best.ms)}
             </span>
           </div>
         )}
@@ -155,7 +134,7 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
               <tr key={r.lap}>
                 <th scope="row">{t.lapN(r.lap)}</th>
                 <td className="mono-num">{msToLapTime(r.ms)}</td>
-                <td className="mono-num">{r === best ? t.bestTag : `+${((r.ms - best.ms) / 1000).toFixed(3)}`}</td>
+                <td className="mono-num">{r === best ? t.bestTag : fmtDelta(r.ms - best.ms)}</td>
               </tr>
             ))}
           </tbody>
@@ -165,9 +144,9 @@ function PaceChart({ sum, t, selectedLap, onSelectLap }) {
   );
 }
 
-export default function LapSummary({ laps, sectors, language, selectedLap, onSelectLap }) {
+export default function LapSummary({ laps, sectors, trackLength, language, selectedLap, onSelectLap }) {
   const t = TEXT[language === 'en' ? 'en' : 'ko'];
-  const sum = useMemo(() => summariseLaps(laps, sectors), [laps, sectors]);
+  const sum = useMemo(() => summariseLaps(laps, sectors, trackLength), [laps, sectors, trackLength]);
   if (!sum) return <div className="lap-summary lap-summary-empty">{t.none}</div>;
   const { best, last, clean, avg, sd, theo } = sum;
   const sec = (ms, d = 3) => (ms / 1000).toFixed(d);
@@ -179,7 +158,7 @@ export default function LapSummary({ laps, sectors, language, selectedLap, onSel
         <Tile
           label={t.last}
           value={msToLapTime(last.ms)}
-          note={`${t.lapN(last.lap)} · ${t.vsBest} ${lastDelta <= 0 ? '±0.000' : `+${sec(lastDelta)}`}`}
+          note={`${t.lapN(last.lap)} · ${t.vsBest} ${fmtDelta(lastDelta)}`}
         />
         <Tile label={t.avg} value={msToLapTime(avg)} note={t.cleanLaps(clean.length)} />
         <Tile

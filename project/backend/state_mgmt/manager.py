@@ -1645,8 +1645,36 @@ class StateManager:
         status = self.car_status.m_carStatusData[i] if self.car_status else None
         return TYRE_VISUAL_MAP.get(status.m_visualTyreCompound if status else 16, "Soft")
 
-    def car_row(self, i, units="metric"):
-        """What changes every tick for one car; None for a car that is not in the session."""
+    def _timesheet_top_ms(self):
+        """Fastest official best lap of the session in ms (0 = nobody has a time yet)."""
+        times = [ms for ms, _ in (self._official_best(i) for i in range(self._active_car_count())) if ms > 0]
+        return min(times) if times else 0
+
+    def _car_gap(self, i, lap, top_ms=None):
+        """The gap beside a car: "Leader", "+12.345s", "+1:15.300", or "-" when there is none to show.
+
+        In a race it is the game's gap to the leader, sent in two parts (whole minutes, and the rest in ms).
+        Practice and qualifying have no race gap: the game leaves those two fields at zero for most cars and
+        fills them with a wrapped negative for others (253 minutes and more on an out lap), so there the gap is
+        the timesheet's: the car's official best lap against the fastest one of the session."""
+        if lap.m_carPosition == 1:
+            return "Leader"
+        if session_group(self.session_type) == "race":
+            minutes = safe_int(getattr(lap, "m_deltaToRaceLeaderMinutesPart", 0))
+            gap_ms = minutes * 60000 + safe_int(lap.m_deltaToRaceLeaderMSPart)
+            if minutes > 120:          # the minutes are one unsigned byte: a negative gap wraps to 250 and more
+                gap_ms = 0
+        else:
+            top_ms = self._timesheet_top_ms() if top_ms is None else top_ms
+            best_ms = self._official_best(i)[0]
+            gap_ms = best_ms - top_ms if best_ms > 0 and top_ms > 0 else 0
+        if gap_ms <= 0:
+            return "-"
+        return f"+{gap_ms / 1000.0:.3f}s" if gap_ms < 60000 else f"+{self._format_ms(gap_ms)}"
+
+    def car_row(self, i, units="metric", top_ms=None):
+        """What changes every tick for one car; None for a car that is not in the session.
+        top_ms: the fastest lap of the session if the caller already has it (see _car_gap)."""
         lap = self.lap_data.m_lapData[i]
         if lap.m_resultStatus < 2:
             return None
@@ -1660,15 +1688,11 @@ class StateManager:
 
         kin = self._car_kinematics.get(i)
         raw_spd = kin["speed"] if kin else safe_int(tele.m_speed)
-        # the game sends the gap in two parts: whole minutes, and the rest in ms
-        gap_ms = (safe_int(getattr(lap, "m_deltaToRaceLeaderMinutesPart", 0)) * 60000
-                  + safe_int(lap.m_deltaToRaceLeaderMSPart))
-        gap = f"+{gap_ms / 1000.0:.3f}s" if gap_ms < 60000 else f"+{self._format_ms(gap_ms)}"
         row = {
             "id": f"p_{i}",
             "name": name,
             "position": lap.m_carPosition,
-            "gap": "Leader" if lap.m_carPosition == 1 else gap,
+            "gap": self._car_gap(i, lap, top_ms),
             "current_lap": lap.m_currentLapNum,
             "tyre_compound": self._car_tyre_name(i),
             "live_telemetry": {
@@ -1685,7 +1709,8 @@ class StateManager:
         return row
 
     def car_rows(self, units="metric"):
-        rows = [r for r in (self.car_row(i, units) for i in range(self._active_car_count())) if r]
+        top_ms = self._timesheet_top_ms()      # once for all cars, not once per car
+        rows = [r for r in (self.car_row(i, units, top_ms) for i in range(self._active_car_count())) if r]
         rows.sort(key=lambda x: x["position"])
         return rows
 

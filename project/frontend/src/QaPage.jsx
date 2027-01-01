@@ -179,7 +179,7 @@ const box = {
 const small = { fontSize: '12px', fontWeight: 600, color: 'var(--color-muted)', marginBottom: '6px' };
 const cell = { padding: '7px 8px', borderTop: '1px solid var(--color-hairline)', verticalAlign: 'top', fontSize: '13px' };
 const head = { ...cell, borderTop: 'none', textAlign: 'left', fontSize: '11px', fontWeight: 600, color: 'var(--color-muted)' };
-const STATUS_COLOR = { ok: 'var(--color-semantic-up)', part: '#b7791f', none: 'var(--color-semantic-down)', demo: 'var(--color-primary)', off: 'var(--color-muted)' };
+const STATUS_COLOR = { ok: 'var(--color-up-text)', part: '#8a5a00', none: 'var(--color-semantic-down)', demo: 'var(--color-primary)', off: 'var(--color-muted)' };
 
 function Row({ label, value }) {
   return (

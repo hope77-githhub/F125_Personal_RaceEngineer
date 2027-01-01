@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import { API } from './api';
 import { word } from './words';
@@ -561,9 +561,9 @@ function CalibrationView({ t, rotation, serverData }) {
                 <thead>
                   <tr>
                     <th>{t.turn}</th>
-                    <th style={{ textAlign: 'right', color: '#3b82f6' }}>{t.entry}</th>
+                    <th style={{ textAlign: 'right', color: '#2563eb' }}>{t.entry}</th>
                     <th style={{ textAlign: 'right' }}>{t.apex}</th>
-                    <th style={{ textAlign: 'right', color: 'var(--color-semantic-up)' }}>{t.exit}</th>
+                    <th style={{ textAlign: 'right', color: 'var(--color-up-text)' }}>{t.exit}</th>
                     {showMatch && <th>{t.matches}</th>}
                   </tr>
                 </thead>
@@ -601,9 +601,24 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
   const [offline, setOffline] = useState(false);
   const [rotation, setRotation] = useState(0);
 
+  const modal = useRef(null);
+
   useEffect(() => {
     if (!open) return undefined;
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const onKey = (e) => {
+      if (e.key === 'Escape') { onClose(); return; }
+      if (e.key !== 'Tab' || !modal.current) return;
+      // Tab stays in the dialog: past its last control it goes to the first, and back
+      const stops = [...modal.current.querySelectorAll('button, select, input, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
+        .filter((el) => !el.disabled && el.getClientRects().length);
+      if (!stops.length) { e.preventDefault(); return; }
+      const first = stops[0], last = stops[stops.length - 1];
+      const at = document.activeElement;
+      if (e.shiftKey ? at === first || !modal.current.contains(at) || at === modal.current : at === last || !modal.current.contains(at)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     window.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -612,6 +627,14 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
       document.body.style.overflow = prev;
     };
   }, [open, onClose]);
+
+  // the keyboard goes into the dialog when it opens, and back to where it was when it closes
+  useEffect(() => {
+    if (!open) return undefined;
+    const opener = document.activeElement;
+    modal.current?.focus();
+    return () => { if (opener && opener.focus) opener.focus(); };
+  }, [open]);
 
   useEffect(() => {
     if (!open || tracks.length) return;
@@ -641,15 +664,15 @@ export default function CornerMapModal({ open, onClose, language = 'ko' }) {
 
   return (
     <div className="cm-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="cm-modal" role="dialog" aria-modal="true" aria-label={t.title}>
+      <div className="cm-modal" role="dialog" aria-modal="true" aria-label={t.title} tabIndex={-1} ref={modal}>
         <div className="cm-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <h2 style={{ margin: 0, fontSize: 20, fontFamily: 'var(--font-display)' }}>{t.title}</h2>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button className={`btn-secondary-light ${tab === 'mapped' ? 'active' : ''}`} onClick={() => setTab('mapped')} disabled={offline}>
+              <button className={`btn-secondary-light ${tab === 'mapped' ? 'active' : ''}`} aria-pressed={tab === 'mapped'} onClick={() => setTab('mapped')} disabled={offline}>
                 {t.mapped}
               </button>
-              <button className={`btn-secondary-light ${tab === 'calib' ? 'active' : ''}`} onClick={() => setTab('calib')}>
+              <button className={`btn-secondary-light ${tab === 'calib' ? 'active' : ''}`} aria-pressed={tab === 'calib'} onClick={() => setTab('calib')}>
                 {t.calib}
               </button>
             </div>

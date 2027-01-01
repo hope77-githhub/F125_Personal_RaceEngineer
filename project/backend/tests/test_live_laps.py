@@ -3,6 +3,7 @@ What the game did not send stays empty instead of being made up."""
 import logging
 import os
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 logging.disable(logging.CRITICAL)
@@ -150,6 +151,31 @@ def test_gap_to_the_leader_counts_the_minutes():
     assert g.m.car_row(ME)["gap"] == "+1:15.300"
     me.m_deltaToRaceLeaderMinutesPart = 0
     assert g.m.car_row(ME)["gap"] == "+15.300s"
+
+
+def test_a_car_without_a_gap_shows_none():
+    g = Game()
+    g.drive(1, upto=300)
+    me = g.m.lap_data.m_lapData[ME]
+    assert g.m.car_row(ME)["gap"] == "-"                       # the game has not worked one out yet
+    me.m_deltaToRaceLeaderMinutesPart, me.m_deltaToRaceLeaderMSPart = 253, 30982
+    assert g.m.car_row(ME)["gap"] == "-"                       # one unsigned byte of minutes: a negative gap, wrapped
+    assert g.m.car_row(AHEAD)["gap"] == "Leader"
+
+
+def test_practice_shows_the_gap_on_the_timesheet_not_a_race_gap():
+    g = Game()
+    g.m.session.m_sessionType = 1                              # Practice 1
+    g.drive(1, upto=300)
+    me = g.m.lap_data.m_lapData[ME]
+    me.m_deltaToRaceLeaderMinutesPart, me.m_deltaToRaceLeaderMSPart = 253, 30982      # as recorded on an out lap at Monza
+    assert g.m.car_row(ME)["gap"] == "-"                       # no lap time yet: nothing to show
+    hist = lambda ms: SimpleNamespace(m_bestLapTimeLapNum=1, m_numLaps=1,  # noqa: E731
+                                      m_lapHistoryData=[SimpleNamespace(m_lapTimeInMS=ms)])
+    g.m.session_history = {ME: hist(81200), AHEAD: hist(80000)}
+    assert [r["gap"] for r in g.m.car_rows()] == ["Leader", "+1.200s"]
+    g.m.session_history = {ME: hist(81200)}                    # the fastest car's history has not arrived
+    assert g.m.car_row(ME)["gap"] == "-"
 
 
 # ------------------------------------------------------------------------------------- tracks

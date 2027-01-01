@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId, useState } from 'react';
 
 // Small controls shared by the setup screen and the QA page. Styles: design-system.css (.switch, .seg, .help).
 
@@ -36,12 +36,23 @@ export function Segmented({ value, onChange, options, label }) {
   );
 }
 
-// "?" next to a label: the one detail a player may need, shown on hover or focus
-export function Help({ text }) {
+// "?" next to a label: the one detail a player may need, shown on hover or focus; Esc puts it away.
+// label: what a screen reader calls the button; the detail is read after it.
+export function Help({ text, label }) {
+  const id = useId();
+  const [shut, setShut] = useState(false);
   return (
-    <span className="help" tabIndex={0} aria-label={text}>
+    <button
+      type="button"
+      className={`help ${shut ? 'is-shut' : ''}`}
+      aria-label={label}
+      aria-describedby={id}
+      onKeyDown={(e) => { if (e.key === 'Escape') setShut(true); }}
+      onBlur={() => setShut(false)}
+      onMouseLeave={() => setShut(false)}
+    >
       ?
-      <span className="help-pop" role="tooltip">{text}</span>
-    </span>
+      <span className="help-pop" role="tooltip" id={id}>{text}</span>
+    </button>
   );
 }

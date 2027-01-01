@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { bestLapOf, cornerLosses, coversLap, deltaTrace, fmtDelta, lapPair, valueAt } from './lapMath';
+import { bestLapOf, completeLaps, cornerLosses, coversLap, deltaTrace, fmtDelta, lapPair, valueAt } from './lapMath';
 import { msToLapTime } from './LapSummary';
 import { useWidth } from './useWidth';
 
@@ -57,18 +57,19 @@ function cornerHints(a, b, t, unit, k = 1) {
   return hints.sort((p, q) => q.w - p.w).slice(0, 2).map((h) => h.text);
 }
 
-export default function LapCompare({ laps, selectedLap, currentLap, trackLength, sectorStarts, language, speedUnit = 'km/h', speedFactor = 1 }) {
+export default function LapCompare({ laps, sectors, selectedLap, currentLap, trackLength, sectorStarts, language, speedUnit = 'km/h', speedFactor = 1 }) {
   const k = speedFactor;   // traces are in km/h; k turns them into the unit on screen
   const t = TEXT[language === 'en' ? 'en' : 'ko'];
-  const usable = useMemo(() => (laps || []).filter((l) => coversLap(l, trackLength)), [laps, trackLength]);
-  const best = useMemo(() => bestLapOf(usable, trackLength), [usable, trackLength]);
+  // finished laps (as everywhere on the page) whose trace also runs from line to line
+  const usable = useMemo(() => completeLaps(laps, trackLength, sectors).filter((l) => coversLap(l, trackLength)), [laps, trackLength, sectors]);
+  const best = useMemo(() => bestLapOf(usable, trackLength, sectors), [usable, trackLength, sectors]);
   const [lapPick, setLapPick] = useState(null);
   const [refPick, setRefPick] = useState(null);
   const [hover, setHover] = useState(null);     // distance under the pointer
   const [plot, W] = useWidth(960);
   const [zone, setZone] = useState(null);       // corner picked from the ranking: { from, to, turn }
 
-  const refLap = usable.find((l) => String(l.lap) === String(refPick)) || best;
+  const refLap = usable.find((l) => String(l.lap) === String(refPick)) || best || usable[0];   // no valid lap yet: still a lap to lay the other over
   // the lap being judged: picked here, else the lap selected in the list, else the lap just finished (the latest
   // one before the lap in progress) that is not the reference
   const before = [...usable].reverse().filter((l) => l !== refLap);

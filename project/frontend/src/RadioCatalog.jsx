@@ -38,7 +38,7 @@ const T = {
 
 const chip = { fontSize: '11px', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', border: '1px solid var(--color-hairline)', color: 'var(--color-body)', whiteSpace: 'nowrap' };
 const smallBtn = { fontSize: '12px', padding: '4px 10px', height: 'auto' };
-const PRIORITY_COLOR = (p) => (p >= 100 ? 'var(--color-semantic-down)' : p >= 85 ? '#b7791f' : p >= 70 ? 'var(--color-primary)' : 'var(--color-muted)');
+const PRIORITY_COLOR = (p) => (p >= 100 ? 'var(--color-semantic-down)' : p >= 85 ? '#8a5a00' : p >= 70 ? 'var(--color-primary)' : 'var(--color-muted)');
 
 export default function RadioCatalog({ language = 'ko' }) {
   const t = T[language] || T.en;
@@ -110,13 +110,13 @@ export default function RadioCatalog({ language = 'ko' }) {
   return (
     <div className="card" style={{ marginTop: '20px' }}>
       <h2 className="card-header" style={{ fontSize: '18px', marginBottom: '6px' }}>{t.title}</h2>
-      <div style={{ fontSize: '12px', fontWeight: 600, color: data.missing ? '#b7791f' : 'var(--color-muted)', marginBottom: '12px' }}>
+      <div style={{ fontSize: '12px', fontWeight: 600, color: data.missing ? '#8a5a00' : 'var(--color-muted)', marginBottom: '12px' }}>
         {t.summary(count, data.lines, data.missing)}
       </div>
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '14px' }}>
-        <button type="button" className={`btn-secondary-light ${topic === 'all' ? 'active' : ''}`} style={smallBtn} onClick={() => setTopic('all')}>{t.all}</button>
+        <button type="button" aria-pressed={topic === 'all'} className={`btn-secondary-light ${topic === 'all' ? 'active' : ''}`} style={smallBtn} onClick={() => setTopic('all')}>{t.all}</button>
         {data.topics.map((tp) => (
-          <button key={tp.topic} type="button" className={`btn-secondary-light ${topic === tp.topic ? 'active' : ''}`} style={smallBtn} onClick={() => setTopic(tp.topic)}>
+          <button key={tp.topic} type="button" aria-pressed={topic === tp.topic} className={`btn-secondary-light ${topic === tp.topic ? 'active' : ''}`} style={smallBtn} onClick={() => setTopic(tp.topic)}>
             {ko ? tp.title : tp.topic} ({tp.situations.length})
           </button>
         ))}
@@ -143,7 +143,7 @@ export default function RadioCatalog({ language = 'ko' }) {
                     {playing === sit.id ? `■ ${t.stop}` : `▶ ${t.play}`}
                   </button>
                 ) : (
-                  <span style={{ ...chip, color: '#b7791f', borderColor: '#b7791f' }}>{t.noAudio}</span>
+                  <span style={{ ...chip, color: '#8a5a00', borderColor: '#8a5a00' }}>{t.noAudio}</span>
                 )}
                 <button type="button" className="btn-secondary-light" style={smallBtn} onClick={() => send(sit)}>
                   {sent === sit.id ? t.sent : t.send}
