@@ -240,6 +240,22 @@ def test_a_lap_file_someone_has_open_stops_the_whole_change(tmp_path, monkeypatc
         assert uids_in(folder / lap) == [NEW] * 3
 
 
+def test_the_session_just_driven_can_be_removed_once_the_dashboard_is_closed(tmp_path):
+    folder = setup_circuit(tmp_path, [typed(OLD, 15)] * 3 + [typed(NEW, 15)] * 3)
+    rec = Recordings(str(tmp_path))
+    rec.set_keep(True)
+    rec.note_frame("circuit_Austria", json.loads(typed(NEW, 15))["data"])
+    with pytest.raises(ValueError):
+        rec.delete_session("circuit_Austria", NEW)
+    assert [r["uid"] for r in rec.list_sessions() if r["recording"]] == [NEW]
+    rec.is_live = lambda: False                     # back on the start screen
+    assert not any(r["recording"] for r in rec.list_sessions()) and rec.status()["recording_session"] is None
+    rec.delete_session("circuit_Austria", NEW)
+    assert uids_in(folder / "lap1.jsonl") == [OLD] * 3
+    rec.note_frame("circuit_Austria", json.loads(typed(NEW, 15))["data"])       # driven on
+    assert rec.current_uid == NEW and rec.sessions[NEW] == ["circuit_Austria"]
+
+
 def test_a_full_disk_leaves_the_recordings_as_they_are(tmp_path, monkeypatch):
     folder = setup_circuit(tmp_path, [stamped(OLD, 100.0)] * 3 + [stamped(NEW, 200.0)] * 3)
     rec = Recordings(str(tmp_path))

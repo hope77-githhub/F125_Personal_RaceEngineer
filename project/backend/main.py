@@ -112,6 +112,7 @@ _live_clients = 0   # open live dashboards; raw packets are recorded to lapN.jso
 # Recording retention: a session's recording is kept only while it is the one being recorded (unless the
 # "keep recordings" setting is on); see state_mgmt/recordings.py
 recordings = Recordings(os.path.join(BASE_DIR, "backend", "data"))
+recordings.is_live = lambda: _live_clients > 0
 # The snapshots are converted to JSON and written on the recorder's own thread, never on the event loop
 recorder = Recorder(recordings, os.path.join(BASE_DIR, "backend", "data"), DEBUG_FILE_PATH, TRACK_MAP)
 

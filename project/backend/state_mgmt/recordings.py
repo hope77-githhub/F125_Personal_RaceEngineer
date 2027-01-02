@@ -114,7 +114,8 @@ class Recordings:
         self.keep = False
         self.limit_gb = DEFAULT_LIMIT_GB
         self.sessions = {}          # uid -> [circuit folder, ...] for sessions this app recorded
-        self.current_uid = None     # session being recorded now
+        self.current_uid = None     # the session recorded last: the rules leave it alone
+        self.is_live = lambda: True     # whether frames are recorded now (main.py: a live dashboard is open)
         self._typed_uid = None      # session whose type has been read (once per session)
         self._replays = 0           # replays playing now
         self._replays_lock = threading.Lock()
@@ -147,6 +148,10 @@ class Recordings:
         self.keep = bool(keep)
         self._save()
         return self.status()
+
+    def recording(self):
+        """UID of the session being recorded at this moment, or None."""
+        return self.current_uid if self.is_live() else None
 
     def set_limit(self, gb):
         if gb not in LIMITS_GB:
@@ -426,7 +431,7 @@ class Recordings:
         uid = str(uid)
         if not UID.match(uid):
             raise LookupError(f"no such session: {uid!r}")
-        if uid == self.current_uid:
+        if uid == self.recording():
             raise ValueError("this session is being recorded")
         with self._purge_lock:
             if self._replays:
@@ -434,6 +439,8 @@ class Recordings:
             if not any(uid in self._uids_in(p) for p in self._lap_files(folder)):
                 raise LookupError(f"no such session: {uid!r}")
             freed = self._cut(folder, {uid})
+            if uid == self.current_uid:     # driven on later, it starts a recording of its own
+                self.current_uid = self._typed_uid = None
         logger.info(f"Removed the recording of session {uid} in {circuit}, {freed / 1048576:.1f} MB freed")
         return self.status()
 
@@ -570,7 +577,7 @@ class Recordings:
                 out.append({"circuit": circuit, "name": circuit[len("circuit_"):], "uid": uid,
                             "label": (labels.get(uid) or s["name"]) if s["type"] else None, "laps": len(s["laps"]),
                             "mb": round(size / 1048576, 1), "first_ts": s.get("first_ts"),
-                            "recording": uid == self.current_uid})
+                            "recording": uid == self.recording()})
         for r in out:
             r["label"] = r["label"] or session_name(kinds.get(r["uid"], 0))
         out.sort(key=lambda r: r["first_ts"] or 0, reverse=True)
@@ -583,5 +590,5 @@ class Recordings:
             if mb > 0:
                 circuits[os.path.basename(folder)] = round(mb, 1)
         return {"keep": self.keep, "limit_gb": self.limit_gb, "limits_gb": list(LIMITS_GB),
-                "recording_session": self.current_uid,
+                "recording_session": self.recording(),
                 "total_mb": round(sum(circuits.values()), 1), "circuits": circuits}
