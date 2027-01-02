@@ -2,7 +2,7 @@
 
 > **Institutional-grade telemetry, corner-by-corner kinematics, interactive track geometry, and real-time pit-wall race engineering for EA SPORTS™ F1 25 / F1 26.**
 
-> 앱을 내려받아 쓰는 방법은 저장소 첫 화면의 [README_ko.md](../README_ko.md)에 있어요. 이 문서는 개발 기록이에요.
+> 앱을 내려받아 쓰는 방법은 저장소 첫 화면의 [README.md](../README.md)에 있어요. 이 문서는 개발 기록이에요.
 
 본 문서는 **F1 AI Race Engineer Dashboard** 프로젝트의 최종 통합 마스터 문서입니다. 본 프로젝트는 F1 25 / F1 26 게임의 고속 UDP 텔레메트리 스트림을 캡처하고, 서킷 기하학(Racing Line)과 코너별 물리 역학(Kinematics)을 실시간으로 역산하여 드라이버에게 실제 F1 피트월 수준의 텔레메트리 분석 및 코칭 인사이트를 제공합니다.
 

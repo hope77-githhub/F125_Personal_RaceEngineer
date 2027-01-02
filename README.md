@@ -1,92 +1,92 @@
 # 🏎️ F1 AI Race Engineer
 
-<img src="project/docs/images/app_icon.svg" width="96" alt="App icon: an engineer with cap and headset">
+**한국어** | [English](README_en.md)
 
-A personal race engineer for **EA SPORTS™ F1 25**.
+<img src="project/docs/images/app_icon.svg" width="96" alt="앱 아이콘: 모자와 헤드셋을 쓴 엔지니어">
 
-* 🎧 It talks to you on the team radio while you drive.
-* 📺 It draws a TV-style timing tower and speedometer over the game.
-* 📊 After each lap it tells you which corner cost you time.
+**EA SPORTS™ F1 25**를 달릴 때 옆에서 도와주는 개인 레이스 엔지니어예요.
 
-🇰🇷 한국어 안내: [README_ko.md](README_ko.md)
+* 🎧 달리는 동안 실제 팀 라디오처럼 말을 걸어요.
+* 📺 게임 화면 위에 중계 방송 같은 순위표와 속도계를 띄워요.
+* 📊 랩이 끝나면 어느 코너에서 시간을 잃었는지 알려 줘요.
 
-[![Demo: a race at Shanghai in F1 25 with the TV graphics and team radio](project/docs/images/demo_preview_shanghai.webp)](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/)
+[![데모: F1 25 상하이 레이스, TV 그래픽과 팀 라디오](project/docs/images/demo_preview_shanghai.webp)](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/?lang=ko)
 
-**[▶ Watch the demo](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/)** (57 seconds, turn the sound on)
+**[▶ 데모 영상 보기](https://hope77-githhub.github.io/F125_Personal_RaceEngineer/?lang=ko)** (57초, 소리를 켜고 보세요)
 
-## Get started
+## 시작하기
 
-You don't need to know any programming, and there is nothing else to install. Follow the five steps below.
+코딩을 몰라도 되고, 따로 설치할 프로그램도 없어요. 아래 5단계만 따라 하세요.
 
-**You need:** a Windows PC with F1 25 and 1 GB of free space. Use it on the same PC as the game.
+**준비물:** F1 25가 설치된 윈도우 PC, 빈 공간 1GB. 게임과 같은 PC에서 써요.
 
-### Step 1. Download
+### 1단계. 내려받기
 
-1. Open the [download page](https://github.com/hope77-githhub/F125_Personal_RaceEngineer/releases).
-2. Under **Assets** of the top version, click `F1RaceEngineer.zip`.
-3. Right-click the downloaded file and choose **Extract All**. Put it somewhere easy to find, such as the desktop or Documents.
+1. [다운로드 페이지](https://github.com/hope77-githhub/F125_Personal_RaceEngineer/releases)를 열어요.
+2. 맨 위 버전의 **Assets**에서 `F1RaceEngineer.zip`을 눌러 내려받아요.
+3. 받은 파일을 마우스 오른쪽 버튼으로 누르고 **압축 풀기**를 골라요. 바탕 화면이나 문서 폴더처럼 찾기 쉬운 곳에 풀어 주세요.
 
-> The app does not start from inside the zip. Extract it first.
+> 압축을 풀지 않고 zip 안에서 바로 실행하면 켜지지 않아요.
 
-### Step 2. Start the app
+### 2단계. 앱 켜기
 
-1. Open the extracted `F1RaceEngineer` folder and double-click the **F1RaceEngineer** file with the engineer icon.
-2. If a blue window says **Windows protected your PC**, click **More info** → **Run anyway**.
-3. If a **firewall** window appears, click **Allow**.
+1. 압축을 푼 `F1RaceEngineer` 폴더를 열고, 엔지니어 아이콘의 **F1RaceEngineer** 파일을 더블클릭해요.
+2. 파란 창에 **Windows의 PC 보호**라고 나오면 **추가 정보** → **실행**을 눌러요.
+3. **방화벽** 창이 나오면 **허용**을 눌러요.
 
-When this screen opens, it worked.
+아래 화면이 열리면 성공이에요.
 
-![The screen that waits for the game](project/docs/images/ui_waiting_en.png)
+![게임을 기다리는 화면](project/docs/images/ui_waiting_ko.png)
 
-### Step 3. Set up the game (once)
+### 3단계. 게임 설정 맞추기 (처음 한 번만)
 
-In F1 25 go to **Settings → Telemetry** and set it exactly like this table.
+F1 25에서 **설정 → 텔레메트리**로 들어가 아래 표와 똑같이 맞춰요.
 
-| Game menu | Value |
+| 게임 메뉴 | 값 |
 |---|---|
 | UDP Telemetry | **On** |
 | UDP Broadcast Mode | **Off** |
 | UDP IP Address | **127.0.0.1** |
 | UDP Port | **20777** |
-| UDP Send Rate | **60 Hz** |
+| UDP Send Rate | **60Hz** |
 | UDP Format | **2026** |
 
-Then set the game's display mode to **borderless (windowed fullscreen)**. In full screen the TV graphics are hidden behind the game.
+그리고 게임의 화면 모드를 **테두리 없는 창(창 모드 전체 화면)** 으로 바꿔 주세요. 전체 화면에서는 TV 그래픽이 게임 뒤에 가려져요.
 
-### Step 4. Drive
+### 4단계. 달리기
 
-Enter any practice, qualifying or race session and drive. Three things start on their own.
+프랙티스, 퀄리파잉, 레이스 중 아무 세션이나 들어가서 달리면 돼요. 세 가지가 저절로 켜져요.
 
-* The **analysis screen** switches to your live data.
-* The **TV graphics** appear over the game.
-* The **engineer radio** starts talking.
+* **분석 화면**이 실시간 기록으로 바뀌어요.
+* **TV 그래픽**이 게임 화면 위에 나타나요.
+* **엔지니어 무전**이 들려요. 영어로 말하고, 한국어 뜻은 분석 화면에 나와요.
 
-![The analysis screen while driving](project/docs/images/ui_live_en.png)
+![주행 중 분석 화면](project/docs/images/ui_live_ko.png)
 
-> The radio sound comes from the analysis screen. Keep that window open while you drive.
+> 무전 소리는 분석 화면에서 나와요. 달리는 동안 이 창을 닫지 마세요.
 
-### Step 5. Close it
+### 5단계. 끄기
 
-Close the analysis screen window and everything stops. Next time, just double-click the **F1RaceEngineer** file again.
+분석 화면 창을 닫으면 모두 꺼져요. 다음에도 **F1RaceEngineer** 파일만 더블클릭하면 돼요.
 
-## If something does not work
+## 잘 안될 때
 
-| Problem | Try this |
+| 이럴 때 | 이렇게 해 보세요 |
 |---|---|
-| Nothing opens after the double-click | Wait about 10 seconds and double-click again. If it still does not open, type `localhost:8080` into your browser's address bar. |
-| It stays on "Waiting for the game" | Check the table in step 3 again, and drive in a session, not in the menu. Close other telemetry apps such as SimHub. |
-| No radio sound | Click once on the analysis screen and check that the button at the top right says **Radio ON**. |
-| No TV graphics | Check that the game runs **borderless** and the button at the top right says **TV ON**. They hide on purpose while the game is paused or you are in the pits. |
-| The speedometer does not sit on the car | With the car in view, press **Ctrl+Alt+A**. |
-| It says "The app is not running" | Double-click the **F1RaceEngineer** file again. |
+| 더블클릭해도 창이 안 열려요 | 10초쯤 기다렸다가 한 번 더 더블클릭해요. 그래도 안 열리면 브라우저 주소창에 `localhost:8080`을 입력해요. |
+| "게임을 기다리고 있어요"에서 안 바뀌어요 | 3단계 표를 다시 확인하고, 메뉴가 아니라 세션 안에서 달려 보세요. SimHub 같은 다른 텔레메트리 앱은 꺼 주세요. |
+| 무전 소리가 안 나요 | 분석 화면을 한 번 클릭하고, 오른쪽 위 버튼이 **무전 ON**인지 보세요. |
+| TV 그래픽이 안 보여요 | 게임 화면 모드가 **테두리 없는 창**인지, 오른쪽 위 버튼이 **TV ON**인지 보세요. 일시정지 중이거나 피트에 있을 때는 일부러 숨어요. |
+| 속도계가 차와 어긋나요 | 차가 보이는 상태에서 **Ctrl+Alt+A**를 눌러요. |
+| "앱이 꺼져 있어요"라고 나와요 | **F1RaceEngineer** 파일을 다시 더블클릭해요. |
 
-## Report a bug
+## 버그 알려 주기
 
-1. Find **bug-log.txt** in the app folder, right beside the `F1RaceEngineer` file.
-2. On the [Issues page](https://github.com/hope77-githhub/F125_Personal_RaceEngineer/issues) click **New issue**, write in a line or two what happened, and drag that file in.
+1. 앱 폴더에서 **bug-log.txt** 파일을 찾아요. `F1RaceEngineer` 파일 바로 옆에 있어요.
+2. [Issues 페이지](https://github.com/hope77-githhub/F125_Personal_RaceEngineer/issues)에서 **New issue**를 누르고, 무슨 일이 있었는지 한두 줄 적은 뒤 그 파일을 끌어다 놓아요.
 
-Anyone can see what you post on the Issues page.
+Issues에 올린 글과 파일은 누구나 볼 수 있어요.
 
-## More
+## 더 알아보기
 
-[All features, hotkeys, replay and developer notes](project/docs/FEATURES.md)
+[기능 전체, 단축키, 리플레이, 개발자 정보](project/docs/FEATURES_ko.md)

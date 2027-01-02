@@ -1,6 +1,6 @@
 # F1 AI Race Engineer: features and developer notes
 
-How to install and start: [README.md](../../README.md)
+How to install and start: [README_en.md](../../README_en.md)
 
 ## ✨ What it does
 * **🎧 A race engineer on the team radio** — 73 race situations, from the formation lap to the chequered flag: places won and lost, the gap ahead and behind and how it changes, where you are quicker than the car ahead, pit window and box calls with your rejoin position, safety car and flags, penalties, damage, fuel, battery, rain, laps to go. After a lap he tells you how far off your best it was and which turn cost the time and why. Ask him questions ("Can I catch the car ahead?") in Korean or English.
