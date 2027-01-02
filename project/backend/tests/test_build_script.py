@@ -107,6 +107,69 @@ def test_the_release_zip_holds_nothing_of_the_builder(build, monkeypatch, tmp_pa
     assert (target / "bug-log.txt").read_text() == "mine"
 
 
+def test_the_builders_own_files_in_the_source_folder_are_not_shipped(build, monkeypatch, tmp_path):
+    """Running the app from source leaves lap caches, overlay layouts and turn maps there; git does not track them."""
+    monkeypatch.setattr(build, "BASE_DIR", str(tmp_path))
+    for rel in ("backend/data/voice/a.wav", "backend/data/circuit_Austria/_parsed_laps_cache_v3.json",
+                "backend/data/circuit_Monza/_parsed_laps_cache_v3.json", "backend/data/circuit_Monza/_sessions_index_v1.json",
+                "backend/circuit_data/x_corners.json", "overlay/server.js", "overlay/halo-layouts.json",
+                "overlay/curvas/0.json", "overlay/local-assets/logo.svg", "overlay/local-assets/_mine.png",
+                "overlay/janela/main.js", "overlay/janela/node_modules/electron/dist/electron.exe", "overlay/run.log",
+                "docs/tracks/a.json", "frontend/dist/index.html", "app-icon.ico", "version.txt"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    tracked = {"backend/data/voice/a.wav", "backend/data/circuit_Austria/_parsed_laps_cache_v3.json",
+               "overlay/server.js", "overlay/local-assets/logo.svg", "overlay/janela/main.js", "overlay/run.log"}
+    monkeypatch.setattr(build, "VERSION_FILE", str(tmp_path / "version.txt"))
+    monkeypatch.setattr(build, "tracked_files", lambda rel: {t for t in tracked if t.startswith(rel + "/")})
+    shipped = {dst.replace(os.sep, "/") for _src, dst in build.include_files()}
+    assert {s for s in shipped if s.startswith("backend/data/")} == {
+        "backend/data/voice/a.wav", "backend/data/circuit_Austria/_parsed_laps_cache_v3.json"}
+
+    monkeypatch.setattr(build, "TARGET_DIR", str(tmp_path / "out"))
+    build.copy_overlay()
+    out = tmp_path / "out" / "overlay"
+    got = sorted(str(p.relative_to(out)).replace(os.sep, "/") for p in out.rglob("*") if p.is_file())
+    assert got == ["janela/main.js", "janela/node_modules/electron/dist/electron.exe", "local-assets/logo.svg", "server.js"]
+
+    monkeypatch.setattr(build, "tracked_files", lambda rel: None)           # no git: everything, as before
+    build.copy_overlay()
+    assert (out / "halo-layouts.json").exists() and not (out / "run.log").exists()
+
+
+def test_every_build_is_one_version_up(build, monkeypatch, tmp_path):
+    assert build.next_version("1.1.0") == "1.1.1"
+    assert build.next_version("1.9.9") == "1.9.10"              # the last number just counts builds
+    path = tmp_path / "version.txt"
+    monkeypatch.setattr(build, "VERSION_FILE", str(path))
+    path.write_text("\ufeff2.0.41\r\n", encoding="utf-8")           # saved by Windows Notepad
+    assert build.bump_version() == ("2.0.41", "2.0.42")
+    assert build.read_version() == "2.0.42"
+    build.write_version("2.0.41")                               # what a failed build does
+    assert build.read_version() == "2.0.41"
+    assert (str(path), "version.txt") in build.include_files()          # the app reads it beside the .exe
+    for wrong in ("", "1.2", "v1.2.3", "1.2.3-beta"):
+        path.write_text(wrong, encoding="utf-8")
+        with pytest.raises(SystemExit):
+            build.read_version()
+    path.unlink()
+    with pytest.raises(SystemExit):
+        build.read_version()
+
+
+def test_the_app_reads_its_version_from_the_file(monkeypatch, tmp_path):
+    sys.path.insert(0, os.path.join(PROJECT, "backend"))
+    import bug_log
+    assert re.fullmatch(r"\d+\.\d+\.\d+", bug_log.VERSION) and bug_log.VERSION != "0.0.0"
+    monkeypatch.setattr(bug_log.app_paths, "PROJECT_DIR", str(tmp_path))
+    assert bug_log.read_version() == "0.0.0"                    # no file: still starts
+    (tmp_path / "version.txt").write_text("3.4.5\r\n", encoding="utf-8")
+    assert bug_log.read_version() == "3.4.5"
+    (tmp_path / "version.txt").write_text("three", encoding="utf-8")
+    assert bug_log.read_version() == "0.0.0"
+
+
 def test_the_build_says_which_commit_it_is(build, monkeypatch):
     assert re.match(r"build [0-9a-f]{7,}|build of an unknown commit", build.build_info())
     monkeypatch.setattr(build.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("no git")))

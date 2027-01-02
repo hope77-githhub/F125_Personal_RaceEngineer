@@ -3,6 +3,7 @@ rem Builds build\F1RaceEngineer\F1RaceEngineer.exe with cx_Freeze (see setup.py)
 rem Uses the venv next to this repo (..\..\venv) when there is one, else "python" on PATH.
 rem Override with:  set F1_PYTHON=C:\path\to\python.exe
 rem "build.bat zip" also makes build\F1RaceEngineer.zip, the file to hand out (without your recordings and logs).
+rem Every build raises version.txt by one (1.1.0 to 1.1.1). "build.bat zip keep-version" builds the same version again.
 setlocal
 cd /d "%~dp0"
 

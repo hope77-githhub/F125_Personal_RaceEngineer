@@ -22,7 +22,20 @@ import time
 import app_paths
 import support
 
-VERSION = "1.1.0"
+
+
+def read_version():
+    """project/version.txt, beside the .exe in a build: setup.py raises it by one on every build."""
+    try:
+        with open(os.path.join(app_paths.PROJECT_DIR, "version.txt"), encoding="utf-8-sig") as f:
+            text = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return "0.0.0"
+    parts = text.split(".")
+    return text if len(parts) == 3 and all(p.isdigit() for p in parts) else "0.0.0"
+
+
+VERSION = read_version()
 NAME, OLD = "bug-log.txt", "bug-log.old.txt"
 KEEP_MAX, RUN_MAX = 1_000_000, 2_000_000
 FOLDERS = [app_paths.PROJECT_DIR,
