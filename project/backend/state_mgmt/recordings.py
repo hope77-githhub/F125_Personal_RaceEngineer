@@ -11,10 +11,19 @@ a session's recording while that session is being shown, so unless `keep` is on:
 The per-session lap caches built from those recordings (_parsed_laps_cache_v3_<uid>.json) go with them.
 Only recorder output is removed: lap*.jsonl files (never committed) and the caches of sessions found in them
 or in the ledger. Demo caches that ship with the repo, the generic _parsed_laps_cache_v3.json and the session
-index (_sessions_index_v1.json, ignored or rebuilt whenever its lap files change) are left alone.
+index (_sessions_index_v1.json, which notices by itself when a lap file changed) are left alone.
 
-keep = True (POST /api/recordings {"keep": true}) keeps every recording, for replays. The setting and the
-ledger of recorded sessions live in backend/data/_recordings.json.
+keep = True (POST /api/recordings {"keep": true}) keeps recordings, for replays, up to limit_gb of disk
+(POST /api/recordings {"limit_gb": 5}; one of LIMITS_GB). Over the limit the oldest sessions are removed, never the
+one being recorded: checked when the app starts and closes, when a session starts recording and when the setting
+changes. One session can also be removed by hand (DELETE /api/recordings/<circuit>/<uid>).
+
+A race that starts recording removes every practice and qualifying recording at once, on every circuit, keep on
+or off: they were the run-up to it. Races, time trials and sessions of an unknown type are not touched by this.
+
+Nothing is removed while a replay plays (replay_begin / replay_end); the rules above then wait for its end.
+
+The settings and the ledger of recorded sessions live in backend/data/_recordings.json.
 """
 import json
 import logging
@@ -22,8 +31,10 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 
-from .sessions import frame_session_uid
+from .sessions import (frame_session_uid, packet_session_uid, build_session_index, list_sessions, session_group,
+                       session_name, file_signature, load_index_parts, save_index_parts, part_without)
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +43,26 @@ LAP_FILE = re.compile(r"^lap\d+\.jsonl$")
 # session UID of a recorded line, read from its lap-data packet header without parsing the ~150 KB line
 LAP_UID = re.compile(rb'"packet_id_2": \{"m_header": \{[^}]*?"m_sessionUID": (\d+)')
 ANY_UID = re.compile(rb'"m_sessionUID": (\d+)')
+LINE_TS = re.compile(rb'^\{"timestamp": ([0-9.]+)')
+# session UID and type of a recorded line's session packet (the fields before the type are plain numbers)
+SESSION_TYPE = re.compile(rb'"packet_id_1": \{"m_header": \{[^}]*?"m_sessionUID": (\d+)[^}]*\}[^{}\[\]]*?'
+                          rb'"m_sessionType": (\d+)')
+RUN_UP_TYPES = range(1, 15)     # practice, qualifying and sprint shootout (sessions.SESSION_TYPE_NAMES)
+CIRCUIT = re.compile(r"^circuit_[^/\\.]+$")
+UID = re.compile(r"^\d{1,20}$")
+
+LIMITS_GB = (2, 5, 10, 20)      # the choices of the setup page
+DEFAULT_LIMIT_GB = 5            # about 25 sessions
+
+RETRY_WAIT_S = 0.25             # a lap file somebody has open: try again after this
+AGAIN_AFTER_S = 15.0            # a rule that could not finish: run it again after this ...
+AGAIN_MAX = 40                  # ... so many times (not counting the time a replay plays)
 
 write_lock = threading.Lock()   # the recorder appends under it; a cleanup swaps a lap file under it
+
+
+class ReplayRunning(Exception):
+    """Nothing can be removed now: a replay is playing."""
 
 
 def _line_uid(line: bytes):
@@ -46,7 +75,25 @@ def _line_uid(line: bytes):
         return None
 
 
-def _retry(fn, *args, tries=6, wait=0.25):
+def _copy_without(path, tmp, uids, size):
+    """Copy the first size bytes of a lap file without the lines of some sessions. Returns the numbers of the lines
+    left out. A line no session can be read from stays."""
+    left_out = []
+    with open(path, "rb") as src, open(tmp, "wb") as dst:
+        number = 0
+        while src.tell() < size:
+            line = src.readline()
+            if not line:
+                break
+            if _line_uid(line) in uids:
+                left_out.append(number)
+            else:
+                dst.write(line)
+            number += 1
+    return left_out
+
+
+def _retry(fn, *args, tries=6):
     """os.remove / os.replace fail on Windows while another handle has the file open (a replay or a
     preload reading it): retry for a moment, then give up and leave it for the next cleanup."""
     for i in range(tries):
@@ -57,7 +104,7 @@ def _retry(fn, *args, tries=6, wait=0.25):
         except PermissionError:
             if i == tries - 1:
                 raise
-            time.sleep(wait)
+            time.sleep(RETRY_WAIT_S)
 
 
 class Recordings:
@@ -65,8 +112,12 @@ class Recordings:
         self.data_dir = data_dir
         self.path = os.path.join(data_dir, LEDGER)
         self.keep = False
+        self.limit_gb = DEFAULT_LIMIT_GB
         self.sessions = {}          # uid -> [circuit folder, ...] for sessions this app recorded
         self.current_uid = None     # session being recorded now
+        self._typed_uid = None      # session whose type has been read (once per session)
+        self._replays = 0           # replays playing now
+        self._replays_lock = threading.Lock()
         self._purge_lock = threading.Lock()
         self._load()
 
@@ -76,6 +127,8 @@ class Recordings:
             with open(self.path, "r", encoding="utf-8") as f:
                 d = json.load(f)
             self.keep = bool(d.get("keep", False))
+            if d.get("limit_gb") in LIMITS_GB:
+                self.limit_gb = d["limit_gb"]
             self.sessions = {str(k): list(v) for k, v in (d.get("sessions") or {}).items()}
         except FileNotFoundError:
             pass
@@ -86,7 +139,7 @@ class Recordings:
         try:
             os.makedirs(self.data_dir, exist_ok=True)
             with open(self.path, "w", encoding="utf-8") as f:
-                json.dump({"keep": self.keep, "sessions": self.sessions}, f, indent=2)
+                json.dump({"keep": self.keep, "limit_gb": self.limit_gb, "sessions": self.sessions}, f, indent=2)
         except Exception as e:
             logger.warning(f"Could not write {self.path}: {e}")
 
@@ -95,6 +148,16 @@ class Recordings:
         self._save()
         return self.status()
 
+    def set_limit(self, gb):
+        if gb not in LIMITS_GB:
+            raise ValueError(f"limit_gb must be one of {LIMITS_GB}")
+        self.limit_gb = gb
+        self._save()
+        return self.status()
+
+    def limit_bytes(self):
+        return self.limit_gb * 1024 ** 3
+
     # ---------------------------------------------------------------- recorder side
     def note_frame(self, circuit_folder, data):
         """Called for every recorded frame (cheap). A new session UID means the previous session ended:
@@ -102,6 +165,13 @@ class Recordings:
         uid = frame_session_uid(data)
         if not uid:
             return
+        if uid != self._typed_uid:
+            p1 = data.get("packet_id_1") or {}
+            if packet_session_uid(p1) == uid:       # the session packet of this session has arrived
+                self._typed_uid = uid
+                if session_group(p1.get("m_sessionType")) == "race":
+                    logger.info(f"Race {uid} is recording: removing practice and qualifying recordings")
+                    self.purge_run_up_in_background()
         folders = self.sessions.get(uid)
         if uid != self.current_uid:
             prev, self.current_uid = self.current_uid, uid
@@ -112,6 +182,8 @@ class Recordings:
             if prev is not None and not self.keep:
                 logger.info(f"New session {uid} is recording: removing the recordings of earlier sessions")
                 self.purge_in_background(keep_uid=uid)
+            elif self.keep:
+                self.enforce_limit_in_background()
         elif folders is not None and circuit_folder not in folders:
             folders.append(circuit_folder)
             self._save()
@@ -191,6 +263,8 @@ class Recordings:
         if self.keep:
             return 0.0
         with self._purge_lock:
+            if keep_uid is not None and self._replays:
+                return 0.0          # they go with the next session, or when the app closes
             freed = 0.0
             removed_all = set()
             for folder in self._circuits():
@@ -239,11 +313,275 @@ class Recordings:
         t.start()
         return t
 
+    # ---------------------------------------------------------------- replays
+    # A replay finds its frames by line number, so nothing may be cut out of the lap files while one plays. A
+    # replay that starts waits for a cut that is under way; a rule that finds one playing tries again later.
+    def replay_begin(self):
+        with self._purge_lock, self._replays_lock:
+            self._replays += 1
+
+    def replay_end(self):
+        with self._replays_lock:
+            self._replays -= 1
+
+    @contextmanager
+    def replaying(self):
+        self.replay_begin()
+        try:
+            yield
+        finally:
+            self.replay_end()
+
+    # ---------------------------------------------------------------- one session / the size limit
+    def _folder(self, circuit):
+        """The folder of a circuit name from a request, only when it is one of ours."""
+        if not isinstance(circuit, str) or not CIRCUIT.match(circuit):
+            raise LookupError(f"no such circuit: {circuit!r}")
+        folder = os.path.join(self.data_dir, circuit)
+        if not os.path.isdir(folder):
+            raise LookupError(f"no such circuit: {circuit!r}")
+        return folder
+
+    def _bytes(self, folder):
+        return sum(os.path.getsize(f) for f in self._lap_files(folder))
+
+    def _cut(self, folder, uids):
+        """Take sessions (a set of UIDs) out of a circuit's lap files, with their lap caches. All of it or nothing:
+        PermissionError when somebody has one of the files open, OSError when the disk is full. Returns the bytes
+        freed. Call under _purge_lock."""
+        if self._replays:
+            raise ReplayRunning()
+        before = self._bytes(folder)
+        parts = load_index_parts(folder)
+        plan = []           # [path, its copy without the sessions or None when nothing else is in it, size, signature, lines]
+        try:
+            for path in self._lap_files(folder):
+                size, sig = os.path.getsize(path), file_signature(path)
+                here = set(self._scan(path))
+                if not here & uids:
+                    continue
+                step = [path, None, size, sig, []]
+                plan.append(step)
+                if here - uids - {None}:
+                    step[1] = path + ".tmp"
+                    step[4] = _copy_without(path, step[1], uids, size)
+            for step in plan:       # Windows refuses this while a reader has the file open: found out before any change
+                _retry(os.rename, step[0], step[0])
+            with write_lock:
+                for path, tmp, size, sig, lines in plan:
+                    with open(path, "rb") as src:       # recorded since the copy was made
+                        src.seek(size)
+                        tail = src.read()
+                    if tail:
+                        tmp = path + ".tmp"
+                        with open(tmp, "ab") as dst:
+                            dst.write(tail)
+                    part = parts.pop(os.path.basename(path), None)
+                    if tmp is None:
+                        _retry(os.remove, path, tries=2)
+                        continue
+                    _retry(os.replace, tmp, path, tries=2)
+                    if part and part.get("sig") == sig and not tail:
+                        parts[os.path.basename(path)] = part_without(part, uids, lines, file_signature(path))
+        finally:
+            for path, *_ in plan:
+                try:
+                    os.remove(path + ".tmp")
+                except OSError:
+                    pass
+        save_index_parts(folder, parts)
+        name = os.path.basename(folder)
+        for uid in uids:
+            try:
+                _retry(os.remove, os.path.join(folder, f"_parsed_laps_cache_v3_{uid}.json"))
+            except OSError:
+                pass
+            folders = [f for f in self.sessions.get(uid, []) if f != name]
+            if folders:
+                self.sessions[uid] = folders
+            else:
+                self.sessions.pop(uid, None)
+        self._save()
+        return before - self._bytes(folder)
+
+    def _cut_all(self, victims):
+        """_cut for [(folder, uid), ...], each circuit's files rewritten once. Returns (bytes freed, all done)."""
+        by_folder, freed, done = {}, 0, True
+        for folder, uid in victims:
+            by_folder.setdefault(folder, set()).add(uid)
+        for folder, uids in by_folder.items():
+            try:
+                freed += self._cut(folder, uids)
+            except ReplayRunning:
+                return freed, False
+            except OSError as e:
+                logger.warning(f"Could not remove {len(uids)} session(s) in {folder} now: {e}")
+                done = False
+        return freed, done
+
+    def delete_session(self, circuit, uid):
+        """Remove one recorded session (the setup page's list). LookupError: no such circuit or session;
+        ValueError: it is being recorded; ReplayRunning; PermissionError: somebody has a lap file open."""
+        folder = self._folder(circuit)
+        uid = str(uid)
+        if not UID.match(uid):
+            raise LookupError(f"no such session: {uid!r}")
+        if uid == self.current_uid:
+            raise ValueError("this session is being recorded")
+        with self._purge_lock:
+            if self._replays:
+                raise ReplayRunning()
+            if not any(uid in self._uids_in(p) for p in self._lap_files(folder)):
+                raise LookupError(f"no such session: {uid!r}")
+            freed = self._cut(folder, {uid})
+        logger.info(f"Removed the recording of session {uid} in {circuit}, {freed / 1048576:.1f} MB freed")
+        return self.status()
+
+    @staticmethod
+    def _scan(path):
+        """{uid: [bytes, first timestamp, session type or None]} of one lap file, without parsing its lines.
+        Lines no session can be read from are under None."""
+        found = {}
+        with open(path, "rb") as f:
+            for line in f:
+                uid = _line_uid(line)
+                row = found.setdefault(uid, [0, None, None])
+                row[0] += len(line)
+                if row[1] is None:
+                    m = LINE_TS.match(line)
+                    row[1] = float(m.group(1)) if m else 0.0
+                if uid and row[2] is None:
+                    m = SESSION_TYPE.search(line)
+                    if m and m.group(1).decode() == uid:      # not the previous session's packet, still in the frame
+                        row[2] = int(m.group(2))
+        return found
+
+    def _scan_all(self):
+        """{(folder, uid): [bytes, first timestamp, session type or None]} of everything recorded. The type is that
+        of the session in any folder: its first frames can land in the folder of the track before, without it."""
+        rows, kinds = {}, {}
+        for folder in self._circuits():
+            for path in self._lap_files(folder):
+                try:
+                    found = self._scan(path)
+                except OSError:
+                    continue
+                for uid, (size, ts, kind) in found.items():
+                    if not uid:
+                        continue
+                    row = rows.setdefault((folder, uid), [0, ts, None])
+                    row[0] += size
+                    row[1] = min(row[1], ts)
+                    if kind is not None:
+                        kinds[uid] = kind
+        for (_folder, uid), row in rows.items():
+            row[2] = kinds.get(uid)
+        return rows
+
+    def _run_up(self):
+        with self._purge_lock:
+            if self._replays:
+                return 0, False
+            victims = [key for key, (_size, _ts, kind) in self._scan_all().items()
+                       if kind in RUN_UP_TYPES and key[1] != self.current_uid]
+            freed, done = self._cut_all(victims)
+        if freed:
+            logger.info(f"Removed practice and qualifying recordings, {freed / 1048576:.1f} MB freed")
+        return freed, done
+
+    def purge_run_up(self):
+        """Remove every practice and qualifying recording (a race has started). Returns MB freed."""
+        return round(self._run_up()[0] / 1048576, 3)
+
+    def _limit(self):
+        if not self.keep:
+            return 0, True
+        limit = self.limit_bytes()
+        with self._purge_lock:
+            if self._replays:
+                return 0, False
+            left = sum(self._bytes(folder) for folder in self._circuits())
+            if left <= limit:
+                return 0, True
+            victims = []
+            for key, (size, _ts, _kind) in sorted(self._scan_all().items(), key=lambda kv: kv[1][1]):
+                if left <= limit:
+                    break
+                if key[1] != self.current_uid:
+                    victims.append(key)
+                    left -= size
+            freed, done = self._cut_all(victims)
+        if freed:
+            logger.info(f"Recordings over {self.limit_gb} GB: removed the oldest, {freed / 1048576:.1f} MB freed")
+        return freed, done
+
+    def enforce_limit(self):
+        """With keep on: remove the oldest sessions until the recordings fit limit_bytes(). The session being
+        recorded stays. Returns MB freed."""
+        return round(self._limit()[0] / 1048576, 3)
+
+    def _until_done(self, name, job):
+        """Run a rule in the background, again and again while a replay or a reader keeps it from finishing."""
+        if any(t.name == name for t in threading.enumerate()):
+            return
+
+        def run():
+            tries = 0
+            while tries < AGAIN_MAX:
+                try:
+                    if job()[1]:
+                        return
+                except Exception as e:
+                    logger.warning(f"{name}: {e}")
+                tries += not self._replays          # a replay may take as long as it likes
+                time.sleep(AGAIN_AFTER_S)
+        threading.Thread(target=run, name=name, daemon=True).start()
+
+    def purge_run_up_in_background(self):
+        self._until_done("recordings-run-up", self._run_up)
+
+    def enforce_limit_in_background(self):
+        if self.keep:
+            self._until_done("recordings-limit", self._limit)
+
+    def list_sessions(self):
+        """Every recorded session, newest first: [{circuit, name, uid, label, laps, mb, first_ts, recording}].
+        mb is the session's share of its lap files by line count (the files mix sessions)."""
+        out, kinds = [], {}
+        for folder in self._circuits():
+            sizes = {os.path.basename(f): os.path.getsize(f) for f in self._lap_files(folder)}
+            if not sizes:
+                continue
+            try:
+                index = build_session_index(folder)
+                labels = {r["uid"]: r["label"] for r in list_sessions(folder)}
+            except Exception as e:
+                logger.warning(f"Session index failed for {folder}: {e}")
+                continue
+            lines_in = {}
+            for s in index.values():
+                for fname, lines in s["files"].items():
+                    lines_in[fname] = lines_in.get(fname, 0) + len(lines)
+            circuit = os.path.basename(folder)
+            for uid, s in index.items():
+                if s["type"]:
+                    kinds[uid] = s["type"]
+                size = sum(sizes.get(fname, 0) * len(lines) / lines_in[fname] for fname, lines in s["files"].items())
+                out.append({"circuit": circuit, "name": circuit[len("circuit_"):], "uid": uid,
+                            "label": (labels.get(uid) or s["name"]) if s["type"] else None, "laps": len(s["laps"]),
+                            "mb": round(size / 1048576, 1), "first_ts": s.get("first_ts"),
+                            "recording": uid == self.current_uid})
+        for r in out:
+            r["label"] = r["label"] or session_name(kinds.get(r["uid"], 0))
+        out.sort(key=lambda r: r["first_ts"] or 0, reverse=True)
+        return out
+
     def status(self):
         circuits = {}
         for folder in self._circuits():
             mb = sum(os.path.getsize(f) for f in self._lap_files(folder)) / 1048576
             if mb > 0:
                 circuits[os.path.basename(folder)] = round(mb, 1)
-        return {"keep": self.keep, "recording_session": self.current_uid,
+        return {"keep": self.keep, "limit_gb": self.limit_gb, "limits_gb": list(LIMITS_GB),
+                "recording_session": self.current_uid,
                 "total_mb": round(sum(circuits.values()), 1), "circuits": circuits}

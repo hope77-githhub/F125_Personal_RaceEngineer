@@ -244,6 +244,15 @@ export function readLaps(laps, trackLen, sectors) {
 
 export const completeLaps = (laps, trackLen, sectors) => readLaps(laps, trackLen, sectors).done.map((r) => r.lap);
 
+/** The lap to show when none was picked: the latest finished one (not the lap a recording stopped in); before there
+ *  is one, the latest with corners passed, or the last. */
+export function newestLap(laps, trackLen, sectors) {
+  const done = completeLaps(laps, trackLen, sectors);
+  const passed = laps.filter((l) => l.corners && l.corners.some((c) => c.passed && c.entry_speed !== '-'));
+  const from = done.length > 0 ? done : passed.length > 0 ? passed : laps;
+  return from[from.length - 1].lap;
+}
+
 const CLEAN_FACTOR = 1.05;   // a lap more than 5 % off the best (lap 1, pit laps, a spin) is left out of the pace figures
 
 // The figures of the lap summary, from finished laps only: null until there is one. rows: { lap: the lap

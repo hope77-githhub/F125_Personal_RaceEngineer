@@ -9,12 +9,13 @@ import LapCompare from './LapCompare';
 import LiveDelta from './LiveDelta';
 import StintForecast from './StintForecast';
 import SupportNotice from './SupportNotice';
+import RecordingsPanel from './RecordingsPanel';
 import SoundNotice from './SoundNotice';
 import WaitingForGame from './WaitingForGame';
 import Standings from './Standings';
 import LiveTrace from './LiveTrace';
 import { bareTime, driverName, gapMs, gapText, plural, word } from './words';
-import { completeLaps, fmtDelta, parseTime, readLaps, scaleTop } from './lapMath';
+import { completeLaps, fmtDelta, newestLap, parseTime, readLaps, scaleTop } from './lapMath';
 import { reportBug } from './bugs';
 import GameNotice, { gameNotice } from './GameNotice';
 import { createStreamStore } from './streamStore';
@@ -1189,7 +1190,7 @@ function Dashboard({ settings, setSettings, onExit }) {
   const [showTelemetryBars, setShowTelemetryBars] = useState(false);   // corner cards: folded, the matrix below is the main view
 
   // Track whether initial lap auto-selection has occurred so WebSocket frames never overwrite user clicks
-  const hasAutoSelectedLapRef = useRef(false);
+  const followedLapRef = useRef({ key: null, lap: null });     // the lap picked by itself, see newestLap
 
   const [visibleSpeeds, setVisibleSpeeds] = useState({});
   const toggleSpeed = (id) =>
@@ -1296,25 +1297,20 @@ function Dashboard({ settings, setSettings, onExit }) {
           }
         }
 
-        if (!hasAutoSelectedLapRef.current && parsedData.players) {
+        if (parsedData.players) {
           const you =
             parsedData.players.find((p) => p.name && p.name.includes('(You)')) ||
             parsedData.players[0];
           if (you && you.lap_history && you.lap_history.length > 0) {
-            // The latest finished lap (not the lap the recording stopped in); before there is one, the latest
-            // lap that has corners passed, or the last lap
-            const done = completeLaps(you.lap_history, parsedData.circuit_environment?.track_length, you.sector_history);
-            const validLaps = you.lap_history.filter(
-              (l) => l.corners && l.corners.some((c) => c.passed && c.entry_speed !== '-')
-            );
-            const targetLap =
-              done.length > 0
-                ? done[done.length - 1].lap
-                : validLaps.length > 0
-                ? validLaps[validLaps.length - 1].lap
-                : you.lap_history[you.lap_history.length - 1].lap;
-            hasAutoSelectedLapRef.current = true;
-            setSelectedLapId((prev) => (prev !== null ? prev : targetLap));
+            // The lap shown moves on with every finished lap until another one is picked
+            const last = you.lap_history[you.lap_history.length - 1];
+            const key = [you.lap_history.length, last.lap, last.time_ms, (you.sector_history || []).length].join();
+            const was = followedLapRef.current;
+            if (key !== was.key) {
+              const lap = newestLap(you.lap_history, parsedData.circuit_environment?.track_length, you.sector_history);
+              followedLapRef.current = { key, lap };
+              setSelectedLapId((prev) => (prev === null || prev === was.lap ? lap : prev));
+            }
           }
         }
       } catch (err) {
@@ -3174,8 +3170,6 @@ const SETUP_TEXT = {
       starting: '시작 중…', ready: '게임 대기 중', live: '표시 중', error: '오류', offline: '서버 연결 끊김',
     },
     install: '설치',
-    rec: '녹화 저장', recOn: '리플레이로 다시 볼 수 있어요', recOff: '세션이 끝나면 지워져요',
-    recHelp: '주행 1분에 약 45MB를 써요.',
     units: '단위',
     startLive: 'LIVE 시작', startReplay: '리플레이 시작',
     gone: '앱이 꺼져 있어요. 앱을 다시 실행하면 이 화면이 저절로 이어져요.',
@@ -3198,8 +3192,6 @@ const SETUP_TEXT = {
       starting: 'Starting…', ready: 'Waiting for the game', live: 'On screen', error: 'Error', offline: 'Server offline',
     },
     install: 'Install',
-    rec: 'Keep recordings', recOn: 'Sessions can be replayed later', recOff: 'Deleted when the session ends',
-    recHelp: 'About 45 MB per minute of driving.',
     units: 'Units',
     startLive: 'Start LIVE', startReplay: 'Start replay',
     gone: 'The app is not running. Start it again and this screen carries on by itself.',
@@ -3226,45 +3218,33 @@ function SetupPage({ onStart }) {
   const [replayLap, setReplayLap] = useState('all');
   const [replaySession, setReplaySession] = useState('');
   const [replaySpeed, setReplaySpeed] = useState(saved.replaySpeed);
-  // "Keep recordings" (backend state_mgmt/recordings.py): OFF deletes a session's recording when it ends
-  const [rec, setRec] = useState(null);   // { keep, total_mb } — null when the backend has no /api/recordings
   const s = SETUP_TEXT[language] || SETUP_TEXT.en;
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   useEffect(() => {
     saveSetup({ port, tts, units, updateRate, voice, language, replaySpeed });
   }, [port, tts, units, updateRate, voice, language, replaySpeed]);
 
-  useEffect(() => {
-    fetch(`${API}/api/recordings`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => data && setRec(data))
-      .catch(() => {});
-  }, []);
-  const toggleKeepRecordings = () => {
-    if (!rec) return;
-    fetch(`${API}/api/recordings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keep: !rec.keep }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => data && setRec(data))
-      .catch(() => {});
-  };
-
-  useEffect(() => {
+  // What can be replayed. Asked again when recordings were removed (RecordingsPanel): a pick that is gone
+  // falls back to the most recently recorded circuit, which the backend lists first.
+  const loadReplays = () => {
     fetch(`${API}/api/replays`)
       .then((res) => res.json())
       .then((data) => {
-        if (!data.circuits || data.circuits.length === 0) setUseRawReplay(false);
-        if (data.circuits && data.circuits.length > 0) {
-          setAvailableReplays(data.circuits);
-          // the backend lists the most recently recorded circuit first
-          setReplayCircuit(data.circuits[0].id);
-        }
+        const circuits = data.circuits || [];
+        setAvailableReplays(circuits);
+        if (circuits.length === 0) setUseRawReplay(false);
+        else setReplayCircuit((now) => (circuits.some((c) => c.id === now) ? now : circuits[0].id));
       })
       .catch(() => {});
-  }, []);
+  };
+  useEffect(loadReplays, []);
+  const watchRecording = (row) => {
+    setUseRawReplay(true);
+    setReplayCircuit(row.circuit);
+    setReplaySession(row.uid);
+    setReplayLap('all');
+    window.scrollTo(0, 0);      // the replay choices are at the top of the page
+  };
 
   const currentCircuitObj =
     availableReplays.find((c) => c.id === replayCircuit) ||
@@ -3498,16 +3478,12 @@ function SetupPage({ onStart }) {
             <Switch on={tvOn} onChange={(on) => tv.setEnabled(on)} label={s.overlay} disabled={tv.offline} />
           </div>
 
-          {rec && (
-            <div className="setup-row">
-              <div className="setup-row-text">
-                <div className="setup-row-name">{s.rec}<Help text={s.recHelp} label={s.help} /></div>
-                <div className="setup-row-sub">{rec.keep ? s.recOn : s.recOff}</div>
-              </div>
-              <span className="setup-row-meta mono-num">{rec.total_mb} MB</span>
-              <Switch on={rec.keep} onChange={toggleKeepRecordings} label={s.rec} />
-            </div>
-          )}
+          <RecordingsPanel
+            language={language}
+            circuits={availableReplays}
+            onWatch={watchRecording}
+            onChanged={loadReplays}
+          />
 
           <div className="setup-row">
             <div className="setup-row-text">

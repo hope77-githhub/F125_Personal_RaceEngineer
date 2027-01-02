@@ -3,7 +3,7 @@
 // where lap 9 was abandoned after 18 seconds and is in the list with the lap clock of that moment.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bestLapOf, completeLaps, isCompleteLap, isValidLap, numbersOf, parseTime, readLaps, scaleTop, summariseLaps } from '../src/lapMath.js';
+import { bestLapOf, completeLaps, isCompleteLap, isValidLap, newestLap, numbersOf, parseTime, readLaps, scaleTop, summariseLaps } from '../src/lapMath.js';
 
 test('the numbers of a list: nothing else gets into a maximum', () => {
   assert.deepEqual(numbersOf([12.3, '-', null, undefined, NaN, 10.1]), [12.3, 10.1]);
@@ -70,6 +70,16 @@ test('the lap abandoned after 18 seconds does not count', () => {
   assert.equal(sum.clean.length, 6);
   assert.equal(Math.round(sum.avg), 84041);
   assert.equal(sum.theo, 26407 + 27254 + 28131);           // 1:21.792, below the best lap
+});
+
+test('the lap shown by itself: the newest finished one, as the race goes on', () => {
+  assert.equal(newestLap(monza, TRACK), 8);                 // not lap 9, which the recording stopped in
+  const shown = [1, 2, 3].map((n) => newestLap(
+    [1, 2, 3].slice(0, n).map((lap) => live(lap, 83000, trace(20, 5780, 260))), TRACK));
+  assert.deepEqual(shown, [1, 2, 3]);
+  const begun = { lap: 1, corners: [{ passed: true, entry_speed: 231 }] };
+  assert.equal(newestLap([begun, { lap: 2, corners: [{ passed: false, entry_speed: '-' }] }], TRACK), 1);
+  assert.equal(newestLap([{ lap: 4 }], TRACK), 4);
 });
 
 test('a live lap without sector fields counts once the game has timed its three sectors', () => {

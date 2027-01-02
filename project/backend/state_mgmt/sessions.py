@@ -6,9 +6,11 @@ Every UDP packet header carries m_sessionUID (unique per session) and the Sessio
 only, so one file can hold frames from several sessions (e.g. Practice 1 lap 1 and Race lap 1).
 This module indexes recorded frames by session so replay / preload can use one session at a time.
 """
+import bisect
 import json
 import os
 import re
+import threading
 
 SESSION_TYPE_NAMES = {
     0: "Unknown",
@@ -94,66 +96,110 @@ def _lap_files(circuit_path):
     return sorted(out)
 
 
-def build_session_index(circuit_path):
-    """{uid: {uid, type, name, group, frames, first_ts, last_ts, laps:[...], files:{fname:[line,...]}}}
-    Cached in INDEX_FILE and rebuilt when any lap file is newer than the cache."""
-    files = _lap_files(circuit_path)
-    if not files:
+def file_signature(path):
+    """What tells one state of a lap file from the next."""
+    st = os.stat(path)
+    return [st.st_size, st.st_mtime_ns]
+
+
+def _index_file(fpath):
+    """The sessions of one lap file: {uid: {lines:[...], first_ts, last_ts, laps:[...], type (None: not seen)}}"""
+    sessions = {}
+    with open(fpath, "r", encoding="utf-8") as f:
+        for line_idx, line in enumerate(f):
+            try:
+                entry = json.loads(line)
+            except Exception:
+                continue
+            data = entry.get("data", {})
+            uid = frame_session_uid(data)
+            if not uid:
+                continue
+            s = sessions.setdefault(uid, {"lines": [], "first_ts": None, "last_ts": None, "laps": [], "type": None})
+            p1 = data.get("packet_id_1") or {}
+            if packet_session_uid(p1) == uid and "m_sessionType" in p1:
+                s["type"] = int(p1.get("m_sessionType") or 0)
+            ts = entry.get("timestamp")
+            if ts is not None:
+                s["first_ts"] = ts if s["first_ts"] is None else min(s["first_ts"], ts)
+                s["last_ts"] = ts if s["last_ts"] is None else max(s["last_ts"], ts)
+            s["lines"].append(line_idx)
+            try:
+                pidx = int((p1.get("m_header") or {}).get("m_playerCarIndex", 0))
+                lap = int(data["packet_id_2"]["m_lapData"][pidx]["m_currentLapNum"])
+                if lap > 0 and lap not in s["laps"]:
+                    s["laps"].append(lap)
+            except Exception:
+                pass
+    return sessions
+
+
+def load_index_parts(circuit_path):
+    """{lap file name: {sig, sessions}} as saved; a part counts only while its sig is that of the file."""
+    try:
+        with open(os.path.join(circuit_path, INDEX_FILE), "r", encoding="utf-8") as f:
+            parts = json.load(f)["parts"]
+        return parts if isinstance(parts, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):      # none yet, or one of an earlier version
         return {}
-    cache_path = os.path.join(circuit_path, INDEX_FILE)
-    newest = max(os.path.getmtime(f) for f in files)
-    if os.path.exists(cache_path) and os.path.getmtime(cache_path) >= newest:
+
+
+def save_index_parts(circuit_path, parts):
+    path = os.path.join(circuit_path, INDEX_FILE)
+    tmp = f"{path}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"parts": parts}, f)
+        os.replace(tmp, path)
+    except OSError:
         try:
-            with open(cache_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
+            os.remove(tmp)
+        except OSError:
             pass
 
-    sessions = {}
-    type_by_uid = {}
-    for fpath in files:
+
+def part_without(part, uids, removed_lines, sig):
+    """A file's part after sessions were cut out of it: the lines left moved up by those removed before them."""
+    removed = sorted(removed_lines)
+    return {"sig": sig, "sessions": {
+        uid: {**s, "lines": [i - bisect.bisect_left(removed, i) for i in s["lines"]]}
+        for uid, s in part["sessions"].items() if uid not in uids}}
+
+
+def build_session_index(circuit_path):
+    """{uid: {uid, type, name, group, frames, first_ts, last_ts, laps:[...], files:{fname:[line,...]}}}
+    Cached in INDEX_FILE by lap file: only a file that changed since is read again (they hold up to gigabytes)."""
+    old, parts, changed = load_index_parts(circuit_path), {}, False
+    for fpath in _lap_files(circuit_path):
         fname = os.path.basename(fpath)
-        with open(fpath, "r", encoding="utf-8") as f:
-            for line_idx, line in enumerate(f):
-                try:
-                    entry = json.loads(line)
-                except Exception:
-                    continue
-                data = entry.get("data", {})
-                uid = frame_session_uid(data)
-                if not uid:
-                    continue
-                p1 = data.get("packet_id_1") or {}
-                if packet_session_uid(p1) == uid and "m_sessionType" in p1:
-                    type_by_uid[uid] = int(p1.get("m_sessionType") or 0)
-                s = sessions.setdefault(uid, {"uid": uid, "frames": 0, "first_ts": None, "last_ts": None,
-                                              "laps": set(), "files": {}})
-                s["frames"] += 1
-                ts = entry.get("timestamp")
-                if ts is not None:
-                    s["first_ts"] = ts if s["first_ts"] is None else min(s["first_ts"], ts)
-                    s["last_ts"] = ts if s["last_ts"] is None else max(s["last_ts"], ts)
-                s["files"].setdefault(fname, []).append(line_idx)
-                try:
-                    pidx = int((p1.get("m_header") or {}).get("m_playerCarIndex", 0))
-                    lap = int(data["packet_id_2"]["m_lapData"][pidx]["m_currentLapNum"])
-                    if lap > 0:
-                        s["laps"].add(lap)
-                except Exception:
-                    pass
+        try:
+            sig = file_signature(fpath)        # before reading: a file that changes meanwhile does not match next time
+            part = old.get(fname)
+            if not part or part.get("sig") != sig:
+                part, changed = {"sig": sig, "sessions": _index_file(fpath)}, True
+        except FileNotFoundError:              # removed since it was listed
+            continue
+        parts[fname] = part
+    if changed or len(parts) != len(old):
+        save_index_parts(circuit_path, parts)
 
-    for uid, s in sessions.items():
-        t = type_by_uid.get(uid, 0)
-        s["type"] = t
-        s["name"] = session_name(t)
-        s["group"] = session_group(t)
+    sessions = {}
+    for fname, part in parts.items():
+        for uid, p in part["sessions"].items():
+            s = sessions.setdefault(uid, {"uid": uid, "frames": 0, "first_ts": None, "last_ts": None,
+                                          "laps": set(), "files": {}, "type": 0})
+            s["frames"] += len(p["lines"])
+            s["files"][fname] = p["lines"]
+            s["laps"].update(p["laps"])
+            if p["type"] is not None:
+                s["type"] = p["type"]
+            for key, pick in (("first_ts", min), ("last_ts", max)):
+                if p[key] is not None:
+                    s[key] = p[key] if s[key] is None else pick(s[key], p[key])
+    for s in sessions.values():
+        s["name"] = session_name(s["type"])
+        s["group"] = session_group(s["type"])
         s["laps"] = sorted(s["laps"])
-
-    try:
-        with open(cache_path, "w", encoding="utf-8") as f:
-            json.dump(sessions, f)
-    except Exception:
-        pass
     return sessions
 
 

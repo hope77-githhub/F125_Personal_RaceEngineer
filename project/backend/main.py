@@ -15,9 +15,10 @@ from state_mgmt.manager import StateManager, TRACK_MAP, ENGINEER_VOICE_CLIPS
 from state_mgmt.sessions import (list_sessions, session_frame_refs, frame_session_uid, packet_session_uid,
                                  recorded_circuits, latest_recorded_circuit)
 from state_mgmt import engineer_brain
-from state_mgmt.recordings import Recordings
+from state_mgmt.recordings import Recordings, ReplayRunning
 from state_mgmt.recorder import Recorder
 from state_mgmt.stream import DashboardStream
+from typing import Optional
 from pydantic import BaseModel
 from overlay_manager import OverlayManager, _port_busy_tcp
 from telemetry.encoder import encode_packet
@@ -60,7 +61,7 @@ def _own_page(headers):
 
 @app.middleware("http")
 async def _only_from_our_own_page(request, call_next):
-    if request.method == "POST" and not _own_page(request.headers):
+    if request.method in ("POST", "DELETE") and not _own_page(request.headers):
         return JSONResponse({"error": "not allowed from another website"}, status_code=403)
     return await call_next(request)
 
@@ -469,7 +470,8 @@ def overlay_radio_endpoint(body: OverlayRadioBody):
 
 
 class RecordingsBody(BaseModel):
-    keep: bool
+    keep: Optional[bool] = None
+    limit_gb: Optional[int] = None
 
 
 @app.get("/api/recordings")
@@ -481,8 +483,42 @@ def recordings_status_endpoint():
 @app.post("/api/recordings")
 def recordings_keep_endpoint(body: RecordingsBody):
     """keep = false (default): a session's recording is deleted when the next session starts recording and
-    when the app closes. keep = true: recordings stay, for replays."""
-    return recordings.set_keep(body.keep)
+    when the app closes. keep = true: recordings stay, for replays, up to limit_gb of disk; over it the oldest
+    sessions are removed (state_mgmt/recordings.py)."""
+    if body.limit_gb is not None:
+        try:
+            recordings.set_limit(body.limit_gb)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+    if body.keep is not None:
+        recordings.set_keep(body.keep)
+    recordings.enforce_limit()          # small when nothing is over the limit; the page shows the new total
+    return recordings.status()
+
+
+@app.get("/api/recordings/sessions")
+def recordings_sessions_endpoint():
+    """Every recorded session with its size, newest first (the setup page's list)."""
+    return {"sessions": recordings.list_sessions()}
+
+
+@app.delete("/api/recordings/{circuit}/{uid}")
+def recordings_delete_endpoint(circuit: str, uid: str):
+    """Remove one recorded session, all of it or nothing. 404: not there; 409: it is being recorded, a replay is
+    playing, or a lap file is being read this moment; 507: no room for the copy without it."""
+    try:
+        return recordings.delete_session(circuit, uid)
+    except LookupError as e:
+        return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError:
+        return JSONResponse({"error": "recording"}, status_code=409)
+    except ReplayRunning:
+        return JSONResponse({"error": "in_use"}, status_code=409)
+    except PermissionError:
+        return JSONResponse({"error": "busy"}, status_code=409)
+    except OSError as e:
+        logger.warning(f"Could not remove session {uid} in {circuit}: {e}")
+        return JSONResponse({"error": "disk"}, status_code=507)
 
 
 @app.get("/api/support")
@@ -544,6 +580,7 @@ def bug_endpoint(body: BugBody):
 async def _listen_for_game_on_launch():
     ensure_udp_listener()
     recordings.purge_in_background()   # recordings left by a run that did not close normally
+    recordings.enforce_limit_in_background()    # keep on: the oldest sessions over the size limit
 
 
 @app.on_event("shutdown")
@@ -553,6 +590,7 @@ def _stop_overlay_on_shutdown():
     recorder.close()                   # write what is still queued before the recordings are cleaned up
     try:
         recordings.purge()             # the session just played is not needed once the app closes
+        recordings.enforce_limit()     # keep on: what this run recorded may have gone over the limit
     except Exception as e:
         logger.warning(f"Could not remove recordings on exit: {e}")
 
@@ -872,11 +910,13 @@ async def websocket_endpoint(websocket: WebSocket):
     if replay:
         logger.info(f"Starting Replay Mode: circuit={circuit}, lap={lap}, speed={speed}x, loop={loop}")
         global _active_replay_manager
+        await asyncio.to_thread(recordings.replay_begin)      # nothing is cut out of the lap files while it plays
         try:
             await replay_telemetry_loop(websocket, update_rate, units, circuit=circuit, lap=lap, speed=speed, loop=loop, session=session, stream=stream)
         finally:
             if _active_replay_manager is stream.replay_manager:    # not when a replay in another tab took over
                 _active_replay_manager = None
+            recordings.replay_end()
             reader.cancel()
         return
 
