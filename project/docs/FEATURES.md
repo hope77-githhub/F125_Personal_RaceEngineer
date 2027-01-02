@@ -86,7 +86,12 @@ The game sends UDP to one port only, so the app receives on 20777 and forwards e
 
 ## ⏪ Replay
 * Turn on **Keep recordings**, drive live once, then go to the start screen with **EXIT**, choose **Replay** and pick **circuit → session → lap** and the playback speed.
-* Recordings (`project/backend/data/circuit_<track>/lap*.jsonl`, about 45 MB per minute of driving) are not in the repository and are **deleted automatically** when the next session starts or the app closes. To keep them, turn on the **Keep recordings** switch on the start screen.
+* Recordings (`project/backend/data/circuit_<track>/lap*.jsonl`, about 45 MB per minute of driving) are not in the repository. By default they are used and thrown away: **deleted automatically** when the next session starts or the app closes. To keep them, turn on the **Keep recordings** switch on the start screen.
+* With **Keep recordings** on, pick a **size limit** next to the switch (2, 5, 10 or 20 GB; 5 GB by default). Over the limit the oldest sessions are deleted first.
+* **A race that starts deletes practice and qualifying recordings at once** (every circuit, also with Keep recordings on). Race and time trial recordings stay.
+* Open **Recordings** to see each session with its circuit, type, laps and size. **Watch** puts it in the replay picker, **Delete** removes that one session. Nothing is deleted while a replay is playing.
+
+![Keep recordings and the list of recordings](images/ui_recordings_en.png)
 
 ## ⚠️ Known limitations
 * Naming the turn that cost the time needs a corner map: reverse layouts (Silverstone / Austria / Zandvoort) and Madrid use a map learned from your own steering. A few flat-out kinks are unmapped (Jeddah T22–26, Baku T15/T20, Las Vegas T11).
@@ -132,6 +137,8 @@ project\build.bat zip
 * You get `project\build\F1RaceEngineer\F1RaceEngineer.exe` and `project\build\F1RaceEngineer.zip`, the file to hand out. Without `zip` you get the folder only.
 * The PC that builds needs Node.js 18+, to build the web UI and to put Electron into the build. Users need neither Python nor Node.js.
 * Recordings and settings in the build folder survive a rebuild and never go into the zip.
+* The zip holds only files git tracks. Your own lap caches, overlay layouts and learned turn maps, made by running the app from source, stay out. Logos you put in `overlay/local-assets/` go into the build folder on your PC only.
+* Every build raises the last number of `project/version.txt` by one (1.1.0 → 1.1.1). `project\build.bat zip keep-version` builds the same version again; for a bigger step type the new version into the file. Commit `version.txt` after a build you hand out.
 * With an account number in `project/support.txt` (a copy of `support.example.txt`) the Korean web UI shows a coffee support notice. That file stays out of the repository.
 
 ### Change it while it runs
