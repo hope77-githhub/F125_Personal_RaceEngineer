@@ -170,13 +170,6 @@ class Recordings:
         uid = frame_session_uid(data)
         if not uid:
             return
-        if uid != self._typed_uid:
-            p1 = data.get("packet_id_1") or {}
-            if packet_session_uid(p1) == uid:       # the session packet of this session has arrived
-                self._typed_uid = uid
-                if session_group(p1.get("m_sessionType")) == "race":
-                    logger.info(f"Race {uid} is recording: removing practice and qualifying recordings")
-                    self.purge_run_up_in_background()
         folders = self.sessions.get(uid)
         if uid != self.current_uid:
             prev, self.current_uid = self.current_uid, uid
@@ -192,6 +185,13 @@ class Recordings:
         elif folders is not None and circuit_folder not in folders:
             folders.append(circuit_folder)
             self._save()
+        if uid != self._typed_uid:
+            p1 = data.get("packet_id_1") or {}
+            if packet_session_uid(p1) == uid:       # the session packet of this session has arrived
+                self._typed_uid = uid
+                if session_group(p1.get("m_sessionType")) == "race":
+                    logger.info(f"Race {uid} is recording: removing practice and qualifying recordings")
+                    self.purge_run_up_in_background()
 
     def append(self, path, line):
         with write_lock:
@@ -378,9 +378,9 @@ class Recordings:
                         src.seek(size)
                         tail = src.read()
                     if tail:
-                        tmp = path + ".tmp"
-                        with open(tmp, "ab") as dst:
+                        with open(path + ".tmp", "ab" if tmp else "wb") as dst:
                             dst.write(tail)
+                        tmp = path + ".tmp"
                     part = parts.pop(os.path.basename(path), None)
                     if tmp is None:
                         _retry(os.remove, path, tries=2)
@@ -439,6 +439,9 @@ class Recordings:
             if not any(uid in self._uids_in(p) for p in self._lap_files(folder)):
                 raise LookupError(f"no such session: {uid!r}")
             freed = self._cut(folder, {uid})
+            # its first frames, when they landed in the folder of the track before
+            freed += self._cut_all([(f, uid) for f in self._circuits() if f != folder
+                                    and any(uid in self._uids_in(p) for p in self._lap_files(f))])[0]
             if uid == self.current_uid:     # driven on later, it starts a recording of its own
                 self.current_uid = self._typed_uid = None
         logger.info(f"Removed the recording of session {uid} in {circuit}, {freed / 1048576:.1f} MB freed")
@@ -553,7 +556,8 @@ class Recordings:
 
     def list_sessions(self):
         """Every recorded session, newest first: [{circuit, name, uid, label, laps, mb, first_ts, recording}].
-        mb is the session's share of its lap files by line count (the files mix sessions)."""
+        mb is the session's share of its lap files by line count (the files mix sessions). One row per session: its
+        first frames can land in the folder of the track before, and count with the rest."""
         out, kinds = [], {}
         for folder in self._circuits():
             sizes = {os.path.basename(f): os.path.getsize(f) for f in self._lap_files(folder)}
@@ -578,6 +582,12 @@ class Recordings:
                             "label": (labels.get(uid) or s["name"]) if s["type"] else None, "laps": len(s["laps"]),
                             "mb": round(size / 1048576, 1), "first_ts": s.get("first_ts"),
                             "recording": uid == self.recording()})
+        rows = {}
+        for r in sorted(out, key=lambda r: r["mb"], reverse=True):
+            row = rows.setdefault(r["uid"], r)
+            if row is not r:
+                row["mb"] = round(row["mb"] + r["mb"], 1)
+        out = list(rows.values())
         for r in out:
             r["label"] = r["label"] or session_name(kinds.get(r["uid"], 0))
         out.sort(key=lambda r: r["first_ts"] or 0, reverse=True)

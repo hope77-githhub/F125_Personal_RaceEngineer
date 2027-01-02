@@ -256,6 +256,26 @@ def test_the_session_just_driven_can_be_removed_once_the_dashboard_is_closed(tmp
     assert rec.current_uid == NEW and rec.sessions[NEW] == ["circuit_Austria"]
 
 
+def test_frames_recorded_while_a_session_is_cut_out_are_kept(tmp_path, monkeypatch):
+    folder = setup_circuit(tmp_path, [typed(OLD, 15)] * 3 + [typed(NEW, 15)] * 3)
+    (folder / "lap2.jsonl").write_text(typed(OLD, 15) * 3, encoding="utf-8")          # nothing else in it ...
+    (folder / "lap2.jsonl.tmp").write_text("left over from a crash\n", encoding="utf-8")
+    rec = Recordings(str(tmp_path))
+    rec.set_keep(True)
+    rec.list_sessions()
+    real = Recordings._scan
+
+    def scan_then_record(path):
+        found = real(path)
+        if rec._purge_lock.locked():
+            rec.append(path, typed(NEW, 15))                                          # ... until now
+        return found
+    monkeypatch.setattr(rec, "_scan", scan_then_record)
+    rec.delete_session("circuit_Austria", OLD)
+    assert uids_in(folder / "lap1.jsonl") == [NEW] * 4 and uids_in(folder / "lap2.jsonl") == [NEW]
+    assert rec.list_sessions()[0]["uid"] == NEW and not list(folder.glob("*.tmp"))
+
+
 def test_a_full_disk_leaves_the_recordings_as_they_are(tmp_path, monkeypatch):
     folder = setup_circuit(tmp_path, [stamped(OLD, 100.0)] * 3 + [stamped(NEW, 200.0)] * 3)
     rec = Recordings(str(tmp_path))
@@ -353,9 +373,12 @@ def test_practice_frames_filed_under_another_track_go_too(tmp_path):
     (other / "lap1.jsonl").write_text((json.dumps(bare) + "\n") * 2 + typed(race, 15), encoding="utf-8")
     rec = Recordings(str(tmp_path))
     rec.set_keep(True)
-    assert {r["label"] for r in rec.list_sessions() if r["uid"] == practice} == {"Practice 1"}
+    rows = [(r["name"], r["label"]) for r in rec.list_sessions()]
+    assert sorted(rows) == [("Austria", "Practice 1"), ("Austria", "Race")]      # one row per session
     assert rec.purge_run_up() > 0
     assert uids_in(other / "lap1.jsonl") == [race] and uids_in(folder / "lap1.jsonl") == [race] * 5
+    rec.delete_session("circuit_Austria", race)
+    assert not (other / "lap1.jsonl").exists() and rec.list_sessions() == []
 
 
 def test_limit_is_remembered_and_does_nothing_with_keep_off(tmp_path):
